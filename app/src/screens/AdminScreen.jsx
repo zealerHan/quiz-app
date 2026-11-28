@@ -8,6 +8,8 @@ import {
 import { BANK_TYPES, BANK_TYPE_MAP, groupBanksByType } from "./admin/bankConstants.js";
 import { useOverviewUI } from "./admin/useOverviewUI.js";
 import { useOverviewData } from "./admin/useOverviewData.js";
+import { useBankUI } from "./admin/useBankUI.js";
+import { useBankData } from "./admin/useBankData.js";
 
 // 人员 tab 子组件（2026-11-27 从本文件抽出）
 import { MembersTab, TrainingGroupsSection } from "./admin/MembersParts.jsx";
@@ -122,41 +124,16 @@ function AdminScreen({ onBack }) {
   const [members,setMembers]=useState([]);
   const [selectedMember,setSelectedMember]=useState(null);
   const [memberDetail,setMemberDetail]=useState(null);
-  const [banks,setBanks]=useState([]);
   const [settings,setSettings]=useState({});
   const [qr,setQr]=useState(null);
   const [logs,setLogs]=useState([]);
   const [devices,setDevices]=useState(null);   // 登录/答题设备留痕
   const [dingtalkLoading,setDingtalkLoading]=useState(false);
   // 手动添加题目
-  const [addQ,setAddQ]=useState({text:'',reference:'',keywords:'',category:'业务知识',difficulty:'中等',bank_id:''});
   // AI生成题目
-  const [aiBankId,setAiBankId]=useState('');
   // 手动选题 / 抽问设置
-  const [qPinned,setQPinned]=useState({ids:[],scope:'none',mode:'emergency',count:3,bank_id:null});
-  const [qSelected,setQSelected]=useState([]);
-  const [pinScope,setPinScope]=useState('shift');
-  const [pinFallback,setPinFallback]=useState('');
-  const [pinCount,setPinCount]=useState(3);         // 抽问题目数 1-5
-  const [pinMode,setPinMode]=useState('emergency'); // 'manual'|'random'|'emergency'
-  const [pinRandomBankId,setPinRandomBankId]=useState(null); // 多题随机时的题库id
-  const [pinSaveModal,setPinSaveModal]=useState(false); // 保存确认弹窗
   // 题库展开状态（bankId -> true/false）和题目缓存（bankId -> questions[]）
-  const [bankExpanded,setBankExpanded]=useState({});
-  const [bankQsCache,setBankQsCache]=useState({});
-  const [manualPickExpanded,setManualPickExpanded]=useState({}); // 手动选题：题库展开状态
-  const [bankSectionOpen,setBankSectionOpen]=useState({});
-  const [bankSubTab,setBankSubTab]=useState('quiz'); // 'quiz' | 'manage'
-  const [editQModal,setEditQModal]=useState(null); // {id,bankId,text,reference,keywords,category}
-  const [renamingBank,setRenamingBank]=useState(null); // {id, name}
-  const [checkedBankIds,setCheckedBankIds]=useState([]);
   // 上传/人工出题面板
-  const [addMode,setAddMode]=useState(null); // null | 'media' | 'manual' | 'excel'
-  const [pinFormOpen,setPinFormOpen]=useState(false);
-  const [pinCancelModal,setPinCancelModal]=useState(false);
-  const [quizCat,setQuizCat]=useState(null);   // 新版选题来源分类
-  const [quizBankId,setQuizBankId]=useState(null); // null=整类随机, '<id>'=指定题库
-  const [multiBankIds,setMultiBankIds]=useState([]); // 多选题库（跨分类均衡随机）
   const ah=useMemo?undefined:adminHeaders(pwd); // will pass inline
   const hdrs=(extra={})=>({...adminHeaders(pwd),'Content-Type':'application/json',...extra});
 
@@ -174,6 +151,38 @@ function AdminScreen({ onBack }) {
     remMonth, setRemMonth,
   } = useOverviewData({ authed, tab, hdrs });
 
+  // 题库 tab 的 state（2026-11-28 抽到 admin/useBankUI.js + useBankData.js）
+  const {
+    bankExpanded, setBankExpanded,
+    manualPickExpanded, setManualPickExpanded,
+    bankSectionOpen, setBankSectionOpen,
+    bankSubTab, setBankSubTab,
+    pinSaveModal, setPinSaveModal,
+    editQModal, setEditQModal,
+    renamingBank, setRenamingBank,
+    pinFormOpen, setPinFormOpen,
+    pinCancelModal, setPinCancelModal,
+    addMode, setAddMode,
+    quizCat, setQuizCat,
+    quizBankId, setQuizBankId,
+    bankQsCache, setBankQsCache,
+  } = useBankUI();
+
+  const {
+    banks, setBanks,
+    addQ, setAddQ,
+    aiBankId, setAiBankId,
+    qPinned, setQPinned,
+    qSelected, setQSelected,
+    pinScope, setPinScope,
+    pinFallback, setPinFallback,
+    pinCount, setPinCount,
+    pinMode, setPinMode,
+    pinRandomBankId, setPinRandomBankId,
+    checkedBankIds, setCheckedBankIds,
+    multiBankIds, setMultiBankIds,
+  } = useBankData({ authed, tab, hdrs });
+
   const login=async()=>{
     try{const r=await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:pwd})});
       if(r.ok){localStorage.setItem('admin_pwd',pwd);setAuthed(true);}else setPwdErr('密码错误');
@@ -185,12 +194,15 @@ function AdminScreen({ onBack }) {
     if(!authed)return;
     // overview 的 8 个请求已搬进 useOverviewData（2026-11-28）
     if(tab==='members')apiJson('/api/admin/members',{headers:hdrs()}).then(setMembers).catch(()=>{});
-    if(tab==='banks'){apiJson('/api/banks',{headers:hdrs()}).then(d=>{setBanks(d);if(d.length>0){setAiBankId(String(d[0].id));setPinFallback(String(d[0].id));}const manualBank=d.find(b=>b.name==='人工提问');if(manualBank)setAddQ(q=>({...q,bank_id:String(manualBank.id)}));}).catch(()=>{});apiJson('/api/settings',{headers:hdrs()}).then(setSettings).catch(()=>{});apiJson('/api/admin/pinned-questions',{headers:hdrs()}).then(d=>{setQPinned(d);setQSelected(d.ids||[]);setPinScope(d.scope==='none'?'shift':d.scope);setPinFallback(d.bank_fallback_id?String(d.bank_fallback_id):'');setPinCount(d.count||3);setPinMode(d.bank_ids?.length>0?'manual':d.mode||'emergency');setPinRandomBankId(d.bank_id||null);setCheckedBankIds(d.bank_ids||[]);setMultiBankIds(d.bank_ids||[]);}).catch(()=>{});}
+    // banks 的 3 个请求已搬进 useBankData（2026-11-28）
+    // 其中 /api/settings 原来挂在这里，但 settings 只在设置 tab 用 → 已挪走
     if(tab==='leave'){ loadLeavePending(); loadWeekBatch(weekAnchor||undefined); }
     if(SHOW_WALL && tab==='wall'){ apiJson('/api/wall/admin/posts',{headers:hdrs()}).then(d=>{setWallPosts(d?.posts||[]);setWallLoaded(true);}).catch(()=>{setWallPosts([]);setWallLoaded(true);}); }
     if(tab==='qr')apiJson('/api/qrcode').then(setQr).catch(()=>{});
     if(tab==='logs')apiJson('/api/admin/logs',{headers:hdrs()}).then(setLogs).catch(()=>{});
     if(tab==='devices')apiJson('/api/admin/login-devices?days=7',{headers:hdrs()}).then(setDevices).catch(()=>{});
+    // settings 只有设置 tab 用（考试模式开关），2026-11-28 从 banks 分支挪到这里
+    if(tab==='settings')apiJson('/api/settings',{headers:hdrs()}).then(setSettings).catch(()=>{});
   },[tab,authed]);
   // remRecords 的 month 请求已并入 useOverviewData（原来这里和 180 行各发一次，重复）
 
