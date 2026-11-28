@@ -10,6 +10,8 @@ import { useOverviewUI } from "./admin/useOverviewUI.js";
 import { useOverviewData } from "./admin/useOverviewData.js";
 import { useBankUI } from "./admin/useBankUI.js";
 import { useBankData } from "./admin/useBankData.js";
+import { useLeaveTab } from "./admin/useLeaveTab.js";
+import { useMiscTabs } from "./admin/useMiscTabs.js";
 
 // 人员 tab 子组件（2026-11-27 从本文件抽出）
 import { MembersTab, TrainingGroupsSection } from "./admin/MembersParts.jsx";
