@@ -15,19 +15,14 @@
   <link rel="preconnect" href="/" crossorigin/>
   <link rel="prefetch" as="image" href="/img-elevated.webp" type="image/webp"/>
 
-  <!-- ── 字体：改成非阻塞加载 ───────────────────────────────────────
-       原来是在 App.jsx 的 <style> 里写 @import，那会阻塞整个 CSS 解析：
-       字体 CSS 没回来之前，主题色、背景图、布局全都出不来 —— 这就是
-       「字先出来、色彩和背景图慢」的原因（字是系统字体兜底先画的）。
-       现在改成 media="print" 技巧：浏览器按打印样式低优先级取，
-       取完 onload 立刻切回 all，全程不阻塞渲染。
-       取不到（国内常见）就回退到 --font 里的 PingFang SC / Microsoft YaHei。 -->
-  <link rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&display=swap"
-        media="print" onload="this.media='all'"/>
-  <noscript>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&display=swap"/>
-  </noscript>
+  <!-- ── 字体：不加载 Web 字体，只用系统字体 ────────────────────────
+       2026-11-28 实测后决定去掉 Google Fonts：
+       · Noto Sans SC 的 CSS 有 154KB（比主包 index.js 的 92KB 还大）
+       · 而 woff2 字体文件实测一个都没下载 —— 中文场景下系统字体
+         （iOS 苹方 / Android 思源黑体 / Win 微软雅黑）已经完整覆盖，
+         浏览器认为没有缺字，压根没去取 Web 字体
+       · 也就是说：付了 154KB 的钱，实际一个字形都没用上
+       去掉后字体直接走 var(--font) 里的系统栈，国内秒开、零风险。 -->
 
   <script>
   /* ── 一周七套主题轮转（周一 → 周日）────────────────────────────
