@@ -7,6 +7,28 @@
   <meta name="theme-color" content="#07101f"/>
   <title>乘务系统</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚇</text></svg>"/>
+
+  <!-- ── 登录页背景图：提前建连 + 预取 ──────────────────────────────
+       实测（2026-11-28）这张图 116KB，但首字节要 1.26s —— 慢在回源，
+       不在体积。preconnect 省掉 TLS 握手，prefetch 让下载与主 JS 并行。
+       浅色主题（周六）用渐变不用图片，预取了也只是白下几百 ms，不影响渲染。 -->
+  <link rel="preconnect" href="/" crossorigin/>
+  <link rel="prefetch" as="image" href="/img-elevated.jpeg"/>
+
+  <!-- ── 字体：改成非阻塞加载 ───────────────────────────────────────
+       原来是在 App.jsx 的 <style> 里写 @import，那会阻塞整个 CSS 解析：
+       字体 CSS 没回来之前，主题色、背景图、布局全都出不来 —— 这就是
+       「字先出来、色彩和背景图慢」的原因（字是系统字体兜底先画的）。
+       现在改成 media="print" 技巧：浏览器按打印样式低优先级取，
+       取完 onload 立刻切回 all，全程不阻塞渲染。
+       取不到（国内常见）就回退到 --font 里的 PingFang SC / Microsoft YaHei。 -->
+  <link rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&display=swap"
+        media="print" onload="this.media='all'"/>
+  <noscript>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&display=swap"/>
+  </noscript>
+
   <script>
   /* ── 一周七套主题轮转（周一 → 周日）────────────────────────────
      每周按「星期几」自动换一套主题；空字符串 = 默认地铁蓝。
@@ -32,8 +54,21 @@
     if (m && COL[t]) m.setAttribute('content', COL[t]);
   })();
   </script>
-  <style>html,body{margin:0;padding:0;overflow:hidden;overscroll-behavior:none;}</style>
-  <script type="module" crossorigin src="/assets/index-C1oxwDQ4.js"></script>
+  <style>
+    html,body{margin:0;padding:0;overflow:hidden;overscroll-behavior:none;}
+    /* ── 首屏底色：JS 加载完之前先铺一层，避免白屏 ─────────────────
+       和 App 最外层容器 background:var(--p-navy-04) 同色系，
+       JS 接管时不会有颜色跳变。七套主题各对齐。 */
+    html{background:#07101f;}
+    html[data-theme="shouyi"]{background:#1d0908;}
+    html[data-theme="shouyi-deep"]{background:#1d0909;}
+    html[data-theme="bianzhong"]{background:#001417;}
+    html[data-theme="fangcao"]{background:#051408;}
+    html[data-theme="light"]{background:#f3f3f3;}
+    html[data-theme="fluent-dark"]{background:#202020;}
+    #root{min-height:100vh;background:inherit;}
+  </style>
+  <script type="module" crossorigin src="/assets/index-CGMCgz1i.js"></script>
 </head>
 <body>
   <div id="root"></div>
