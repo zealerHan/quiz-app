@@ -56,84 +56,9 @@ function AdminScreen({ onBack }) {
   const [pwd,setPwd]=useState(()=>localStorage.getItem('admin_pwd')||'');
   const [pwdErr,setPwdErr]=useState('');
   const [tab,setTab]=useState('overview');
-  const [wallPosts,setWallPosts]=useState([]);
-  const [leavePending,setLeavePending]=useState([]);
-  const [leavePendLoading,setLeavePendLoading]=useState(false);
-  // 周报批清单
-  const [weekBatch,setWeekBatch]=useState(null);
-  const [weekLoading,setWeekLoading]=useState(false);
-  const [weekAnchor,setWeekAnchor]=useState('');   // 空=默认下周
+  // 休假 tab 与其余小 tab 的 state 已抽到 useLeaveTab / useMiscTabs（2026-11-28）
 
-  const loadWeekBatch = (week) => {
-    setWeekLoading(true);
-    const q = week ? `?week=${week}` : '';
-    apiJson('/api/leave/week-batch'+q,{headers:hdrs()})
-      .then(d=>{ if(d?.error) alert('加载失败：'+d.error); else setWeekBatch(d); })
-      .catch(e=>alert('加载失败：'+e))
-      .finally(()=>setWeekLoading(false));
-  };
-
-  const markReported = async () => {
-    if(!weekBatch) return;
-    if(!confirm(`确认「${weekBatch.week_start} ~ ${weekBatch.week_end}」已报车场组？\n本周已批准的休假会推进到「已报车场组」。`)) return;
-    try{
-      const r = await apiJson('/api/leave/week-batch/report',{
-        method:'POST', headers:hdrs(),
-        body: JSON.stringify({ week_start: weekBatch.week_start }),
-      });
-      if(r?.error) alert('操作失败：'+r.error);
-      else { alert(`已标记 ${r.reported_at}，推进 ${r.advanced} 条记录`); loadWeekBatch(weekAnchor||undefined); loadLeavePending(); }
-    }catch(e){ alert('操作失败：'+e); }
-  };
-
-  const copyBatchText = async () => {
-    if(!weekBatch?.text) return;
-    try{
-      await navigator.clipboard.writeText(weekBatch.text);
-      alert('已复制，可直接粘贴到车场组群里');
-    }catch(e){
-      // 兜底：选中文本让用户手动复制
-      const ta=document.createElement('textarea');
-      ta.value=weekBatch.text; document.body.appendChild(ta); ta.select();
-      try{ document.execCommand('copy'); alert('已复制'); }catch(_){ alert('复制失败，请手动长按选择'); }
-      document.body.removeChild(ta);
-    }
-  };
-
-  const loadLeavePending = () => {
-    setLeavePendLoading(true);
-    apiJson('/api/leave/pending',{headers:hdrs()})
-      .then(d=>setLeavePending(d?.records||[]))
-      .catch(()=>setLeavePending([]))
-      .finally(()=>setLeavePendLoading(false));
-  };
-
-  const reviewLeave = async (id, action, reason) => {
-    try {
-      const r = await apiJson(`/api/leave/${id}/review`, {
-        method:'POST', headers:hdrs(),
-        body: JSON.stringify({ action, reason }),
-      });
-      if (r?.error) alert('操作失败：'+r.error);
-      else { setRejectModal(null); setRejectReason(''); loadLeavePending(); }
-    } catch(e) { alert('操作失败：'+e); }
-  };
-  const [rejectModal,setRejectModal]=useState(null);
-  const [rejectReason,setRejectReason]=useState('');
-  const [wallLoaded,setWallLoaded]=useState(false);
-  const [members,setMembers]=useState([]);
-  const [selectedMember,setSelectedMember]=useState(null);
-  const [memberDetail,setMemberDetail]=useState(null);
-  const [settings,setSettings]=useState({});
-  const [qr,setQr]=useState(null);
-  const [logs,setLogs]=useState([]);
-  const [devices,setDevices]=useState(null);   // 登录/答题设备留痕
   const [dingtalkLoading,setDingtalkLoading]=useState(false);
-  // 手动添加题目
-  // AI生成题目
-  // 手动选题 / 抽问设置
-  // 题库展开状态（bankId -> true/false）和题目缓存（bankId -> questions[]）
-  // 上传/人工出题面板
   const ah=useMemo?undefined:adminHeaders(pwd); // will pass inline
   const hdrs=(extra={})=>({...adminHeaders(pwd),'Content-Type':'application/json',...extra});
 
@@ -183,6 +108,32 @@ function AdminScreen({ onBack }) {
     multiBankIds, setMultiBankIds,
   } = useBankData({ authed, tab, hdrs });
 
+  // 休假 tab 的状态与业务函数（2026-11-28 抽到 admin/useLeaveTab.js）
+  const {
+    leavePending, setLeavePending,
+    leavePendLoading, setLeavePendLoading,
+    weekBatch, setWeekBatch,
+    weekLoading, setWeekLoading,
+    weekAnchor, setWeekAnchor,
+    rejectModal, setRejectModal,
+    rejectReason, setRejectReason,
+    loadWeekBatch, markReported, copyBatchText, loadLeavePending, reviewLeave,
+  } = useLeaveTab({ hdrs });
+
+  // 其余小 tab 的数据 state（2026-11-28 抽到 admin/useMiscTabs.js）
+  const {
+    members, setMembers,
+    selectedMember, setSelectedMember,
+    memberDetail, setMemberDetail,
+    settings, setSettings,
+    qr, setQr,
+    logs, setLogs,
+    devices, setDevices,
+    wallPosts, setWallPosts,
+    wallLoaded, setWallLoaded,
+    loadMemberDetail,
+  } = useMiscTabs({ authed, tab, hdrs });
+
   const login=async()=>{
     try{const r=await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:pwd})});
       if(r.ok){localStorage.setItem('admin_pwd',pwd);setAuthed(true);}else setPwdErr('密码错误');
@@ -190,19 +141,13 @@ function AdminScreen({ onBack }) {
   };
   const logout=()=>{localStorage.removeItem('admin_pwd');setPwd('');setAuthed(false);};
 
+  // 各 tab 的数据加载：
+  //   overview → useOverviewData ／ banks → useBankData
+  //   members / settings / qr / logs / devices / wall → useMiscTabs
+  // 这里只剩休假 tab：它要调 hook 暴露的业务函数，不能进 useMiscTabs 的通用加载
   useEffect(()=>{
-    if(!authed)return;
-    // overview 的 8 个请求已搬进 useOverviewData（2026-11-28）
-    if(tab==='members')apiJson('/api/admin/members',{headers:hdrs()}).then(setMembers).catch(()=>{});
-    // banks 的 3 个请求已搬进 useBankData（2026-11-28）
-    // 其中 /api/settings 原来挂在这里，但 settings 只在设置 tab 用 → 已挪走
+    if(!authed) return;
     if(tab==='leave'){ loadLeavePending(); loadWeekBatch(weekAnchor||undefined); }
-    if(SHOW_WALL && tab==='wall'){ apiJson('/api/wall/admin/posts',{headers:hdrs()}).then(d=>{setWallPosts(d?.posts||[]);setWallLoaded(true);}).catch(()=>{setWallPosts([]);setWallLoaded(true);}); }
-    if(tab==='qr')apiJson('/api/qrcode').then(setQr).catch(()=>{});
-    if(tab==='logs')apiJson('/api/admin/logs',{headers:hdrs()}).then(setLogs).catch(()=>{});
-    if(tab==='devices')apiJson('/api/admin/login-devices?days=7',{headers:hdrs()}).then(setDevices).catch(()=>{});
-    // settings 只有设置 tab 用（考试模式开关），2026-11-28 从 banks 分支挪到这里
-    if(tab==='settings')apiJson('/api/settings',{headers:hdrs()}).then(setSettings).catch(()=>{});
   },[tab,authed]);
   // remRecords 的 month 请求已并入 useOverviewData（原来这里和 180 行各发一次，重复）
 
@@ -216,11 +161,6 @@ function AdminScreen({ onBack }) {
     finally{setDingtalkLoading(false);}
   };
 
-  const loadMemberDetail=async(id)=>{
-    setSelectedMember(id);
-    const d=await apiJson(`/api/admin/member/${id}`,{headers:hdrs()}).catch(()=>null);
-    setMemberDetail(d);
-  };
 
   if(!authed)return(
     <div className="screen login-screen">
