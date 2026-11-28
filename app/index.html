@@ -13,7 +13,7 @@
        不在体积。preconnect 省掉 TLS 握手，prefetch 让下载与主 JS 并行。
        浅色主题（周六）用渐变不用图片，预取了也只是白下几百 ms，不影响渲染。 -->
   <link rel="preconnect" href="/" crossorigin/>
-  <link rel="prefetch" as="image" href="/img-elevated.jpeg"/>
+  <link rel="prefetch" as="image" href="/img-elevated.webp" type="image/webp"/>
 
   <!-- ── 字体：改成非阻塞加载 ───────────────────────────────────────
        原来是在 App.jsx 的 <style> 里写 @import，那会阻塞整个 CSS 解析：
