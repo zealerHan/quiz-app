@@ -14,6 +14,7 @@ const QRCode = require('qrcode');
 const WebSocket = require('ws');
 const { db, PHOTO_DIR, getTodayShift } = require('../db');
 const { adminAuth, workshopEditAuth, logAdmin, _adminMap } = require('../middleware');
+const { loginRateLimit, recordLoginFail, recordLoginSuccess } = require('../rateLimit');
 const { getSetting, getCurrentCycle, detectQuestionType, TYPE_LABEL, backfillQuestionTypes, getTrainingPlanForDate, getShiftInfo } = require('../helpers');
 const { generateMagicToken, formatTrainingLines, sendDingTalkCard, fmtDate, isPushDisabled } = require('../push');
 
@@ -2287,7 +2288,18 @@ router.get('/api/qrcode', async (req, res) => {
   res.json({url,qr});
 });
 
-router.post('/api/admin/login',(req,res)=>{ _adminMap[req.body.password]?res.json({ok:true}):res.status(401).json({error:'密码错误'}); });
+// 2026-11-29：加限速。原来这个接口没有任何次数限制，
+// 密码又是弱口令，挂公网上几秒钟就能爆破。见 server/rateLimit.js
+router.post('/api/admin/login', loginRateLimit, (req, res) => {
+  const pwd = String(req.body?.password || '');
+  const name = _adminMap[pwd];
+  if (name) {
+    recordLoginSuccess(req);
+    return res.json({ ok: true });
+  }
+  recordLoginFail(req);
+  return res.status(401).json({ error: '密码错误' });
+});
 // ─── 语音合成（2026-11-29 换成阿里 DashScope CosyVoice）──────────────────────
 // 原实现走讯飞 TTS，但 XFYUN_APP_ID/API_KEY/API_SECRET 从未配置过，
 // /api/tts 一直返回 500「讯飞未配置」，前端 speak() 静默 catch 掉了，
