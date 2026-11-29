@@ -1,6 +1,11 @@
 const { db } = require('./db');
 
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin888';
+// 2026-11-29：去掉硬编码默认密码 'admin888'。
+// 原来 ADMIN_PASSWORD 缺省时兜底成 admin888，导致 .env 里改了三个管理员密码后，
+// admin888 依然能登录（admin530 这种短密码已在公网泄露半年）。
+// 现在默认值为空串，空的密码不会进入 _adminMap（见下方 if (pwd) 判断），
+// 即 .env 没配就没有兜底入口。
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 // 班组长固定轮转顺序（韩颖→艾凌风→胡鑫），与数据库字节序无关
 const LEADER_ROTATION = ['韩颖', '艾凌风', '胡鑫'];
 // 管理员身份映射：密码 → 姓名
@@ -12,7 +17,8 @@ const _adminMap = (() => {
     [process.env.ADMIN3_PASSWORD, '胡鑫'],
   ];
   for (const [pwd, name] of named) { if (pwd) map[pwd] = name; }
-  if (!map[ADMIN_PASSWORD]) map[ADMIN_PASSWORD] = '韩颖';
+  // 只有 ADMIN_PASSWORD 真的有值时才兜底，空串会变成「空密码可登录」的漏洞
+  if (ADMIN_PASSWORD && !map[ADMIN_PASSWORD]) map[ADMIN_PASSWORD] = '韩颖';
   return map;
 })();
 
