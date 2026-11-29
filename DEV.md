@@ -276,3 +276,122 @@ PUBLIC_URL=https://peixun.zealerhan.cn  # 推送消息中的答题链接
 8. **Cloudflare Tunnel 双配置**：两个隧道配置文件并存。`config.yml`（隧道 `a203663e`）由 launchd 服务管理，是当前活跃隧道，覆盖所有域名。`zealerhan.yml`（隧道 `44fe9512`）为旧 Docker 配置，已失效。DNS 应全部指向 `a203663e.cfargotunnel.com`。
 
 9. **重复答题防护**：`/api/session/start` 的 `alreadyDone` 检查不依赖 `q_count`，只要当前周期有 `completed=1` 且未删除的正式 session，就拒绝新建。唯一重置途径是管理员操作。
+
+---
+
+## 十三、2026-11-29 勘误与事故复盘
+
+本节的每一条都来自实际踩过的坑，不是推测。原文档第十二节多处已过期（仍描述 Mac + cloudflared 部署），以本节为准。
+
+### 13.1 生产环境已迁到飞牛 NAS（原文档描述作废）
+
+原文档说「线上数据库只在服务器本地」「Cloudflare Tunnel 双配置」——**已经不适用**。
+
+- 生产：飞牛 NAS `192.168.100.20`，容器名 `peixun`，目录 `/vol2/docker/peixun`
+- 公网：`peixun.zealerhan.cn` 经隧道回源 `192.168.100.20:13000`
+- Mac 已停并摘除 LaunchAgents，**降为备份，不要再在 Mac 上改线上数据**
+- 巡检：容器 `quiz-monitor`（自写调度器，容器内 cron 会静默失败）
+
+**改代码铁律**：容器只挂载 `data`/`logs`，代码是 `COPY` 进镜像。
+```
+改宿主机 → docker compose build peixun → docker compose up -d peixun
+```
+`docker restart` **无效**。验证靠 `md5sum` 比对宿主机与容器内文件。
+
+**改数据不需要重建镜像**，脚本要 `docker cp` 到 `/app` 下再执行；放 `/tmp` 会 require 不到模块。容器内无 `sqlite3`/`curl`/`ps`，用 `python3`。
+
+### 13.2 飞牛 git pull 必须带代理
+
+飞牛上 mihomo 监听 7890，但 git 不自动走。不带代理会卡 134 秒后报 `Failed to connect to github.com port 443`。
+
+```bash
+env https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890 git pull --ff-only
+```
+
+Mac 侧推送用 `scripts/push-github.sh`（读 `~/.hermes/.env` 的 GITHUB_TOKEN，走系统代理，实测 2 秒）。**不要清空代理**——清空后反而卡在低速超时。
+
+### 13.3 check_deps.py 的两个盲区（2026-11-29 补了第一个）
+
+**盲区一：全大写常量**（已修，bf65d10）
+原逻辑只扫 `<大写开头` 组件和 `小写开头(` 函数调用，`CIRCLE_NUMS` 这类常量两边都不沾。现补了第三条判据：形如 `XXX_YYY`（≥2 个大写段带下划线）且既未本文件定义也未 import 的，报出。
+
+**盲区二：注释和字符串里的名字**（未修，已知误报）
+会把 `"drop-shadow(...)"` 里的 `shadow`、注释里提到的 `computeLeavePending()`、`console.log(componentDidCatch)` 都当成未定义依赖。
+所以 **退出码 1 不等于代码有问题，必须逐条人工核对**。当前 7 处全是误报。
+
+**这个工具的定位**：辅助排查，不是门禁。别把它接进 CI 当硬性检查。
+
+### 13.4 前端分包漏了 2 个（2026-11-29 已补）
+
+2026-11-29 改 lazy 时只包了 9 个页面，漏了 `LeaveScreen`(751 行) 和 `WallScreen`(310 行)：
+- 二者仍是静态 `import`，代码打进主包
+- `WallScreen` 因 `SHOW_WALL=false` **永远不渲染**，纯粹白下载
+
+补上后主包 **183K → 161.5K（gzip 52.09K）**，chunk 数 12 → 15。
+
+**改 App.jsx 分包时注意**：`lazy` 组件**必须**用 `<Suspense>` 包裹，否则切换页面会白屏崩溃。这是易漏点。
+
+### 13.5 TTS 从来没配过（2026-11-29 已换成 DashScope）
+
+`/api/tts` 原实现依赖讯飞 `XFYUN_APP_ID`/`API_KEY`/`API_SECRET`，**这三个环境变量从未配置过**，接口一直返回 500 `{"error":"讯飞未配置"}`。
+前端 `speak()` 用 `.catch(()=>{})` 吞掉错误，所以表现是「朗读功能一直不响，但没有任何报错」。
+
+现改为 DashScope CosyVoice：
+- WebSocket `wss://dashscope.aliyuncs.com/api-ws/v1/inference`
+- 模型 `cosyvoice-v3-flash`，音色 `longanyang`（实测可用；不传 voice 会 `Invalid voice, SetVoice failed`）
+- 协议：`run-task` → 等 `task-started` → `continue-task`（间隔 300ms）→ `finish-task`
+- 复用已有的 `DASHSCOPE_API_KEY`，零新增账号
+
+**启动日志已改**：原来打印「AI评分: ⚠ 未配置讯飞」是误导（AI 评分走 DeepSeek，跟讯飞无关）。现分别显示 AI评分 / 语音识别 / 语音合成 三项真实状态。
+
+### 13.6 答题链路测试（2026-11-29 新建）
+
+```
+npm test              日常纯函数测试（100 用例，Mac 可跑）
+npm run test:quiz     QuizFeedback 渲染测试（9 用例，Mac 可跑）
+npm run test:all      两者都跑
+npm run test:fnas     容器内全量（132 用例，含依赖 better-sqlite3 的）
+```
+
+`test/quizFeedback.render.test.jsx` 是**唯一能拦住「组件用了不存在的变量」这类错误的测试**——它真的把组件用 `renderToString` 渲染出来。语法检查、build、部署、health check 全都拦不住这种错。
+
+**Mac 上 `better-sqlite3` 二进制失效**，所以 `test/helpers.test.js` 在 Mac 跑不了，只在飞牛容器内跑。
+
+### 13.7 dist 在 git 里，合并会回退构建产物
+
+`dist/` 已进 git。合并分支时 git 会覆盖 dist，可能把**修复前的旧 chunk** 带回线上。
+
+**每次部署前必须重新 `npm run build`**，并核对主包引用的 `QuizScreen-*.js` 含圈号 `①②③④⑤⑥⑦⑧⑨⑩`（验证 CIRCLE_NUMS 修复在位）。**不能相信仓库里的 dist。**
+
+### 13.8 修了的两处事务（2026-11-29）
+
+**`week-batch/report`**（leave.js）：标记批次「已报车场组」+ 推进休假记录状态，原来分两步。若①成功②失败 → 批次表显示已报、教员不会重报，休假记录永远卡在 `locked`。
+
+**`session/start`**（quiz.js）：作废旧空壳 session + 建新 session，原来分两步。若①成功②失败 → 这人既没有新 session 也没了旧 session，重进答题直接报错，库里查不到残留，管理员不知道重置谁。**这处在答题入口，影响面最大。**
+
+都改用 `db.transaction(() => {...})()`。
+
+**故意不进事务的**：`session/start` 里的 `INSERT login_devices`（答题设备留痕）。原注释写明「只记录，不拦——记录失败也不能影响答题」，留痕失败不该连累答题。
+
+剩余 17 处多步写入无事务（题库管理、培训计划、留言墙），都在管理端，失败有明确报错能重试，暂不处理。
+
+### 13.9 备份机制（2026-11-26 建，三层）
+
+```
+① /vol2 生产库
+② /vol1/backups/peixun     另一块物理盘，每天 03:00，cron 跑
+③ 115 网盘 115:/nas/peixun-backup/   异地
+```
+
+脚本 `/vol2/docker/peixun/backup-db.sh`（**宿主机路径，不在 app/ 下**）。
+用 `.backup()` 而非 `cp`——库是 WAL 模式，`cp` 副本会缺数据（实测 answers 少 3 条、新表整个丢失）。
+校验：文件能打开 + 表数量对 + `answers`/`leave_records`/`staff` 行数 > 0，任一不过就拒绝保留。
+
+**恢复演练结论（2026-11-29 实测）**：异地备份完整性 ok、35 表 34 索引、外键违规 0、孤儿 answer 0，可正常恢复。
+
+### 13.10 其他零碎
+
+- **`leave_batches.week_key` 有唯一索引**，事务里先查后写是安全的
+- **`staff` 表没有 `role` 字段**，用 `is_exempt`/`is_tester`/`is_cp`/`on_leave`。写 SQL 时别猜
+- **`answers` 表计数**才能区分「空壳 session」和「真中断」，不能用 `sessions.q_count`（只在交卷时写入）
+- **56 条孤儿 session**：全是 2026-03-20/21 上线初期的测试数据（名字是「啥的」「1234」「1111」），`completed=0`，无业务价值也无引用。留着还原早期状态，不影响性能

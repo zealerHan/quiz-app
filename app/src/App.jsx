@@ -20,9 +20,11 @@ const PracticeScreen      = lazy(() => import("./screens/PracticeScreen.jsx"));
 const PracticeFlowScreen  = lazy(() => import("./screens/PracticeFlowScreen.jsx"));
 const LeaderboardScreen   = lazy(() => import("./screens/LeaderboardScreen.jsx"));
 const ProfileScreen       = lazy(() => import("./screens/ProfileScreen.jsx"));
-import LeaveScreen from "./screens/LeaveScreen.jsx";
+const LeaveScreen         = lazy(() => import("./screens/LeaveScreen.jsx"));
+// 2026-11-29：WallScreen 补分包。SHOW_WALL=false 时它永远不渲染，
+// 但静态 import 会把 310 行打进主包，组员每次登录都要白下载。
+const WallScreen          = lazy(() => import("./screens/WallScreen.jsx"));
 import ShiftCalendar from "./ShiftCalendar.jsx";
-import WallScreen from "./screens/WallScreen.jsx";   // WallCardBody 已不用（首页改占位卡）
 
 
 // 设备指纹（2026-11-26）：给「登录/答题留痕」用。
@@ -244,8 +246,16 @@ export default function App() {
             <WorkshopScreen user={user} onBack={()=>nav("home")}/>
           </Suspense>
         )}
-        {screen==="leave"&&<LeaveScreen user={user} onBack={()=>nav("home")}/>}
-        {SHOW_WALL&&screen==="wall"&&<WallScreen user={user} onBack={()=>nav("home")}/>}
+        {screen==="leave"&&(
+          <Suspense fallback={<LazyLoading/>}>
+            <LeaveScreen user={user} onBack={()=>nav("home")}/>
+          </Suspense>
+        )}
+        {SHOW_WALL&&screen==="wall"&&(
+          <Suspense fallback={<LazyLoading/>}>
+            <WallScreen user={user} onBack={()=>nav("home")}/>
+          </Suspense>
+        )}
       </div>
     </>
   );
