@@ -1,6 +1,12 @@
 node_modules/
 *.bak
 *.bak_*
+# 2026-11-29：原来只挡 *.bak 和 *.bak_*，我起名 xxx.js.bak-20261129-errmsg
+# 这种带日期的备份，结果没被挡住、跟着 git 跑到飞牛上挡住 pull。
+# 统一用 *.bak* 覆盖所有变体。
+*.bak*
+*.orig
+*.rej
 quiz.log
 quiz.err
 server.log
