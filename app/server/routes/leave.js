@@ -8,6 +8,7 @@ const express = require('express');
 const { calcDeductFromShifts } = require('../leaveDays');
 const router = express.Router();
 const { db } = require('../db');
+const { serverError } = require('../errors');
 const { adminAuth } = require('../middleware');
 const { sendGroupPush, sendToChannel } = require('../push');
 const fs = require('fs');
@@ -225,6 +226,8 @@ router.get('/api/leave/summary', (req, res) => {
       week_key: wk,
     });
   } catch (e) {
+    // 这是「我的额度」的降级响应：出错时返回占位符让页面还能显示，
+    // e.message 保留在 error 字段里方便老韩排查（该字段前端不展示）。
     res.json({ annual_left: '—', marriage_left: '—', paternity_left: '—', parental_left: '—', total_left: '—', breakdown: '—', next_week_reported: true, month_reported: true, error: String(e.message) });
   }
 });
@@ -251,7 +254,6 @@ router.get('/api/leave/my', (req, res) => {
 // 婚假/陪产假/育儿假的额度不再手填死数字，而是录入「事件日期」由规则算。
 // 规则与出处见 server/leaveRights.js 顶部注释（育儿假按武汉官方自然年度切）。
 const RIGHTS = require('../leaveRights');
-
 const KIND_LABEL = { marriage: '婚假', paternity: '陪产假', parental: '育儿假' };
 // 每类权益的默认天数与周期规则，新增时前端不用手工选
 const KIND_DEFAULT = {
@@ -504,7 +506,7 @@ router.get('/api/leave/staff/:staffId', adminAuth, (req, res) => {
     });
   } catch (e) {
     console.error('[leave] staff 明细失败:', e);
-    res.status(500).json({ error: String(e.message) });
+    serverError(res, e, 'leave');
   }
 });
 
@@ -522,7 +524,7 @@ router.patch('/api/leave/:id/note', adminAuth, (req, res) => {
     res.json({ ok: true, id, note });
   } catch (e) {
     console.error('[leave] 备注失败:', e);
-    res.status(500).json({ error: String(e.message) });
+    serverError(res, e, 'leave');
   }
 });
 
@@ -581,7 +583,7 @@ router.post('/api/leave/supplement', adminAuth, (req, res) => {
     res.json({ ok: true, id: info.lastInsertRowid, year: Y });
   } catch (e) {
     console.error('[leave] 补录失败:', e);
-    res.status(500).json({ error: String(e.message) });
+    serverError(res, e, 'leave');
   }
 });
 
@@ -601,7 +603,7 @@ router.delete('/api/leave/:id', adminAuth, (req, res) => {
     res.json({ ok: true, id });
   } catch (e) {
     console.error('[leave] 删除失败:', e);
-    res.status(500).json({ error: String(e.message) });
+    serverError(res, e, 'leave');
   }
 });
 
@@ -647,7 +649,7 @@ router.patch('/api/leave/:id', adminAuth, (req, res) => {
     res.json({ ok: true, id });
   } catch (e) {
     console.error('[leave] 修改失败:', e);
-    res.status(500).json({ error: String(e.message) });
+    serverError(res, e, 'leave');
   }
 });
 
@@ -781,9 +783,7 @@ router.get('/api/shift/two-weeks', (req, res) => {
       weeks.push({ week_start: wStart, week_end: wEnd, days, leaves });
     }
     res.json({ weeks });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 // 留言墙已于 2026-11-28 拆到 routes/wall.js（跟休假无关，原先是塞在这里的）
@@ -838,9 +838,7 @@ router.get('/api/leave/preview', (req, res) => {
       annual_left: left,
       enough: calc.days <= left,
     });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 // 提交申请
@@ -926,9 +924,7 @@ router.post('/api/leave/apply', (req, res) => {
     }).catch(e => console.error('[leave] 提交通知失败:', e.message));
 
     res.json({ ok: true, id: info.lastInsertRowid, days: calc.days, detail: calc.detail });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 // 我的申请列表（带完整状态进度）
@@ -1009,9 +1005,7 @@ router.get('/api/leave/mine', (req, res) => {
     });
 
     res.json({ records });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 // 组员：申请撤销已批准的休假（需管理员再批一次）
@@ -1053,9 +1047,7 @@ router.post('/api/leave/:id/cancel-request', (req, res) => {
       return res.json({ ok: true, status: 'cancel_pending', need_approval: true });
     }
     res.status(400).json({ error: `当前状态（${rec.status}）不能撤销` });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 // 管理员：待审列表（含余额提示）
@@ -1098,9 +1090,7 @@ router.get('/api/leave/pending', adminAuth, (req, res) => {
     });
 
     res.json({ records });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 // 管理员：批准 / 驳回 / 撤销批准
@@ -1140,9 +1130,7 @@ router.post('/api/leave/:id/review', adminAuth, (req, res) => {
     }
 
     res.status(400).json({ error: 'action 只能是 approve / reject / approve-cancel / reject-cancel' });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 // ══════════════════════════════════════════════════════════════
@@ -1182,9 +1170,7 @@ function getApplyWindow(todayStr) {
 router.get('/api/leave/apply-window', (req, res) => {
   try {
     res.json(getApplyWindow());
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 
@@ -1239,9 +1225,7 @@ router.get('/api/leave/next-week', adminAuth, (req, res) => {
       over_days: overDays,
       window: win,
     });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 // ══════════════════════════════════════════════════════════════
@@ -1371,9 +1355,7 @@ router.post('/api/leave/tuesday-confirm', adminAuth, async (req, res) => {
 
     const r = await sendToChannel('crewOps', text, { title: '顶班确认', at: AT_OPTS });
     res.json({ ok: r?.errcode === 0 || r?.skipped, text, count: list.length, result: r });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 // 让狗蛋在钉钉群发催报消息（带下周休假日历图）
@@ -1485,9 +1467,7 @@ router.post('/api/leave/nudge', adminAuth, async (req, res) => {
     }
 
     res.json({ ok: true, mode, text, image_url: imageUrl, week_start: wkStart, week_end: wkEnd });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 
@@ -1564,9 +1544,7 @@ router.get('/api/shift/range', (req, res) => {
   const leaves = computeLeavePending(rawLeaves);
 
   res.json({ days: rows, leaves });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 // ══════════════════════════════════════════════════════════════
@@ -1738,7 +1716,7 @@ router.get('/api/leave/export', adminAuth, async (req, res) => {
     res.send(Buffer.from(buf));
   } catch (e) {
     console.error('[leave] 导出失败:', e);
-    res.status(500).json({ error: String(e.message) });
+    serverError(res, e, 'leave');
   }
 });
 
@@ -1880,7 +1858,7 @@ router.post('/api/leave/:id/relief-done', adminAuth, async (req, res) => {
     });
   } catch (e) {
     console.error('[leave] relief-done 失败:', e);
-    res.status(500).json({ error: String(e.message) });
+    serverError(res, e, 'leave');
   }
 });
 
@@ -1940,9 +1918,7 @@ router.get('/api/leave/week-relief', adminAuth, (req, res) => {
       })),
       todo: rows.filter(r => !r.relief_done_by).map(r => r.real_name || r.name),
     });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 // ══════════════════════════════════════════════════════════════
@@ -2123,7 +2099,7 @@ router.post('/api/leave/window-closed', adminAuth, async (req, res) => {
     });
   } catch (e) {
     console.error('[leave] window-closed 失败:', e);
-    res.status(500).json({ error: String(e.message) });
+    serverError(res, e, 'leave');
   }
 });
 
@@ -2285,7 +2261,7 @@ router.get('/api/leave/overview', adminAuth, (req, res) => {
     res.json(calcOverview(Number(req.query.year) || YEAR));
   } catch (e) {
     console.error('[leave] overview 失败:', e);
-    res.status(500).json({ error: String(e.message) });
+    serverError(res, e, 'leave');
   }
 });
 
@@ -2414,9 +2390,7 @@ router.get('/api/leave/week-batch', adminAuth, (req, res) => {
       attendance_lines: attendanceLines,
       reported_at: batch ? batch.reported_at : null,
     });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });
 
 // POST /api/leave/week-batch/report   标记已报车场组
@@ -2453,7 +2427,5 @@ router.post('/api/leave/week-batch/report', adminAuth, (req, res) => {
     })();
 
     res.json({ ok: true, week_key: weekKey, reported_at: now, advanced });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'leave'); }
 });

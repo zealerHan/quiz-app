@@ -6,6 +6,7 @@ const { db, PHOTO_DIR } = require('../db');
 const { adminAuth, workshopEditAuth, logAdmin } = require('../middleware');
 const { getTrainingPlanForDate, getSetting, getLeaderRotation, isWorkday, getWorkdayCalendar } = require('../helpers');
 const { fmtDate, sendGroupPush, getPlanMemberNames, queueMemberNotice, flushMemberNotice } = require('../push');
+const { serverError } = require('../errors');
 
 const router = express.Router();
 
@@ -294,6 +295,8 @@ router.put('/api/admin/rotation', adminAuth, (req, res) => {
     });
     tx();
   } catch (e) {
+    // 这里 e.message 是自己 throw 的中文业务提示（"工号 xxx 不存在或非班组长"），
+    // 不是数据库内部错误，可以原样返回。与 serverError 的区别见 server/errors.js
     return res.status(400).json({ error: e.message });
   }
   logAdmin('调整轮训', `保存 ${list.length} 名班组长顺序/休假`, req.adminName);

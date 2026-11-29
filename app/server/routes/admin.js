@@ -17,6 +17,7 @@ const { adminAuth, workshopEditAuth, logAdmin, _adminMap } = require('../middlew
 const { loginRateLimit, recordLoginFail, recordLoginSuccess } = require('../rateLimit');
 const { getSetting, getCurrentCycle, detectQuestionType, TYPE_LABEL, backfillQuestionTypes, getTrainingPlanForDate, getShiftInfo } = require('../helpers');
 const { generateMagicToken, formatTrainingLines, sendDingTalkCard, fmtDate, isPushDisabled } = require('../push');
+const { serverError } = require('../errors');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
@@ -269,7 +270,7 @@ router.get('/api/monitor/push', (req, res) => {
   const cmd = `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin openclaw message send --channel openclaw-weixin --account 045063e165ee-im-bot --target o9cq80yCzBQ87XKtGd0pIm3rGCPM@im.wechat --message '${safeMsg}'`;
   exec(cmd, { timeout: 15000 }, (err) => {
     if (err) {
-      return res.status(500).json({ ok: false, error: err.message });
+      return serverError(res, e, 'admin');
     }
     res.json({ ok: true });
   });
@@ -429,9 +430,7 @@ router.post('/api/admin/dingtalk/push', adminAuth, async (req, res) => {
     }
     logAdmin('钉钉推送', `推送${count}/${total}人完成情况`, req.adminName);
     res.json({ ok: true, count, total });
-  } catch (e) {
-    res.status(500).json({ ok: false, error: e.message });
-  }
+  } catch (e) { serverError(res, e, 'admin'); }
 });
 
 // ─── 复查授权 ──────────────────────────────────────────────────────────────
@@ -649,9 +648,7 @@ router.post('/api/admin/dingtalk/notify-remediation', adminAuth, async (req, res
     if (data.errcode !== 0) return res.status(500).json({ ok: false, error: data.errmsg });
     logAdmin('复查结果推送', `推送${records.length}人复查结果`, req.adminName);
     res.json({ ok: true, count: records.length, passCount, failCount, preview: msgText });
-  } catch (e) {
-    res.status(500).json({ ok: false, error: e.message });
-  }
+  } catch (e) { serverError(res, e, 'admin'); }
 });
 
 // ─── DingTalk: 抽问开始通知 ────────────────────────────────────────────────
@@ -749,9 +746,7 @@ router.post('/api/admin/dingtalk/notify-start', adminAuth, async (req, res) => {
     if (data.errcode !== 0) return res.status(500).json({ ok: false, error: data.errmsg });
     logAdmin('钉钉通知', `抽问开始通知已发送，共${questions.length}题`, req.adminName);
     res.json({ ok: true });
-  } catch (e) {
-    res.status(500).json({ ok: false, error: e.message });
-  }
+  } catch (e) { serverError(res, e, 'admin'); }
 });
 
 // ─── DingTalk: 培训计划通知（次日预告 / 当天提醒）─────────────────────────────
@@ -820,7 +815,7 @@ router.post('/api/admin/dingtalk/notify-training-preview', adminAuth, async (req
   try {
     await sendDingTalkCard({ title, bodyLines, plan, logTag: `次日培训预告：${tomorrowStr}`, operator: req.adminName });
     res.json({ ok: true, date: tomorrowStr });
-  } catch(e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { serverError(res, e, 'admin'); }
 });
 
 // 早班 08:30：推送当天培训提醒
@@ -844,7 +839,7 @@ router.post('/api/admin/dingtalk/notify-training-reminder', adminAuth, async (re
   try {
     await sendDingTalkCard({ title, bodyLines, plan, logTag: `当天培训提醒：${todayStr}`, operator: req.adminName });
     res.json({ ok: true, date: todayStr });
-  } catch(e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { serverError(res, e, 'admin'); }
 });
 
 // ─── Batch: delete today's sessions ────────────────────────────────────────

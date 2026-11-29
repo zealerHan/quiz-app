@@ -6,6 +6,13 @@ const Database = require('better-sqlite3');
 const dbPath = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'quiz.db');
 const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
+// 2026-11-29：开启外键约束。SQLite 默认关闭，导致建表时写的
+// FOREIGN KEY 声明（questions.bank_id、answers.session_id）从来没生效，
+// 删父行会留下孤儿数据（库里那 56 条孤儿 session 就是这么来的）。
+// 注意：foreign_keys 是「每个连接」的设置，不是写进库文件就永久生效，
+// 必须在这里显式打开。开启前已用 PRAGMA foreign_key_check 验过：
+// 两张表违规数均为 0，不会因为历史脏数据在启动时报错。
+db.pragma('foreign_keys = ON');
 
 db.exec(`
   -- 人员表（工号+姓名，班组长标记免答）

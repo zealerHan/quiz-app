@@ -20,6 +20,7 @@ const multer = require('multer');
 const sharp = require('sharp');
 const fs = require('fs');
 const path = require('path');
+const { serverError } = require('../errors');
 
 // 留言图片：内存收，sharp 压，落盘 data/wall-images
 const WALL_IMG_DIR = path.join(__dirname, '..', '..', 'data', 'wall-images');
@@ -49,9 +50,7 @@ router.get('/api/wall/posts', (req, res) => {
       WHERE is_hidden = 0 ORDER BY id DESC LIMIT ?
     `).all(limit);
     res.json({ posts: rows });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'wall'); }
 });
 
 // ── 发留言（前台）— 需登录身份，但不对外显示 ──
@@ -102,9 +101,7 @@ router.post('/api/wall/posts', wallUpload.single('image'), async (req, res) => {
     `).run(n, c, String(sid), me ? (me.real_name || me.name) : null, imagePath);
 
     res.json({ ok: true, id: info.lastInsertRowid, image: imagePath });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'wall'); }
 });
 
 // ── 管理后台：查留言（含真实身份）──
@@ -115,9 +112,7 @@ router.get('/api/wall/admin/posts', adminAuth, (req, res) => {
       FROM wall_posts ORDER BY id DESC LIMIT 200
     `).all();
     res.json({ posts: rows });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'wall'); }
 });
 
 // ── 管理后台：隐藏/恢复留言 ──
@@ -126,9 +121,7 @@ router.post('/api/wall/admin/:id/hide', adminAuth, (req, res) => {
     const hide = req.body?.hidden ? 1 : 0;
     db.prepare('UPDATE wall_posts SET is_hidden = ? WHERE id = ?').run(hide, req.params.id);
     res.json({ ok: true });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
-  }
+  } catch (e) { serverError(res, e, 'wall'); }
 });
 
 module.exports = router;
