@@ -1112,21 +1112,25 @@ router.post('/api/admin/questions/batch-save', adminAuth, (req, res) => {
 // 不给组员开放 admin 接口本身（那会连带泄露 phone_tail、avg_score 等）。
 
 // 首页「今日应参加/已完成」人数：只返回聚合数字，不返回人名名单
+// 注意 staff 表没有 last_at 字段，最近答题时间要从 sessions 关联出来
 router.get('/api/home/shift-stats', (req, res) => {
   try {
     const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
     const rows = db.prepare(`
-      SELECT s.is_exempt, s.is_cp, s.is_leader, s.last_at
+      SELECT s.id, s.is_exempt, COALESCE(s.is_cp,0) as is_cp, COALESCE(s.is_leader,0) as is_leader,
+             (SELECT MAX(ss.created_at) FROM sessions ss
+              WHERE ss.staff_id=s.id AND ss.completed=1 AND COALESCE(ss.is_deleted,0)=0) as last_at
       FROM staff s
     `).all();
     const regular = rows.filter(m => !m.is_exempt && !m.is_cp && !m.is_leader);
     const done = regular.filter(m => {
       if (!m.last_at) return false;
-      const d = new Date(m.last_at);
+      const d = new Date(String(m.last_at).replace(' ', 'T') + '+08:00');
       return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }) === today;
     }).length;
     res.json({ total: regular.length, done });
   } catch (e) {
+    console.error('[home/shift-stats]', e.message);
     res.json({ total: 0, done: 0 });
   }
 });
