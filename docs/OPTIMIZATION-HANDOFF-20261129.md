@@ -248,6 +248,49 @@ npm run check-deps:strict          # 有问题 exit 1
 
 **刻意没挂进 build**：还有误报（注释和字符串里的 CSS 函数名如 `rgba` / `gradient`），强制阻断会让人被无关报错卡住、反而想绕开检查。**但拆完文件必须手动跑一遍。**
 
+### 口径陷阱：磁盘大小 ≠ 网络传输量（2026-11-29 接手方踩过一次）
+
+查 Bundle 体积时有两个完全不同的数字，**混用会得出错误结论**：
+
+```
+磁盘大小（stat / ls -la）     182 KB    ← dist/assets/index-*.js 文件多大
+gzip 后（gzip -c | wc -c）    58 KB    ← 服务器实际推送的字节数
+浏览器 transferSize           62.4 KB   ← 实测网络实际下载量（接近 gzip 后，略有头开销）
+```
+
+**真实案例**：接手方发现 `LeaveScreen`(751行) / `ShiftCalendar`(197行) /
+`WallScreen`(310行) 是静态 import 烤在主包里，这是**真问题**；
+但接着用「主包 182.9KB」反推「所以登录页实际下载 182.9KB」，
+得出「分包漏掉 120KB」的结论 —— **虚假的 120KB**。
+
+实测：这三块 1,258 行让 gzip 后从 58 KB 增加到 62.4 KB，**实际影响约 4 KB**。
+
+### 判断 Bundle 问题的正确流程
+
+```bash
+# ① 磁盘大小（构建产物本身多大）
+ls -la app/dist/assets/index-*.js
+
+# ② gzip 后（服务器传输量）
+gzip -c app/dist/assets/index-*.js | wc -c
+
+# ③ 必须做的第三步：浏览器实测（唯一能证明「用户实际下载多少」）
+#    CDP Network.setCacheDisabled(true) 后重新加载，读 performance.getEntriesByType('resource')
+#    字段用 transferSize（网络实际字节），不是 decodedBodySize / encodedBodySize
+```
+
+**只做前两步就下结论 = 猜。** 第三步才能区分「文件大」和「用户下载多」——
+这两件事在 gzip + 按需加载 + 缓存三者作用下，往往差三倍以上。
+
+同理，判断某块代码有没有被打进主包，也不能只看行数：
+
+```bash
+# 正确的判据：产物里有没有独立 chunk + 主包里能不能搜到该模块的文案
+ls app/dist/assets/*.js | grep -i leav          # 有没有 LeaveScreen chunk
+grep -c "我的假期" app/dist/assets/index-*.js    # 主包里有没有它的文案
+grep -n "import LeaveScreen\|= lazy(" app/src/App.jsx   # 源码里是哪种引入
+```
+
 ### 其它验证纪律
 
 - **行数一律用 `wc -l`**，不要用 Python 的 `len(s.split('\n'))`——两者对末尾无换行行处理不同，实测差过 9 行
