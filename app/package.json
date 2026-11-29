@@ -7,9 +7,12 @@
     "build": "vite build",
     "start": "node server/index.js",
     "setup": "npm install && npm run build",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/quizText.test.js test/leaveDays.test.js test/leaveRights.test.js test/loginDevices.test.js",
     "check-deps": "python3 check_deps.py || true",
-    "check-deps:strict": "python3 check_deps.py"
+    "check-deps:strict": "python3 check_deps.py",
+    "test:quiz": "npx vite-node test/quizFeedback.render.test.jsx",
+    "test:all": "node --test test/quizText.test.js test/leaveDays.test.js test/leaveRights.test.js test/loginDevices.test.js && npx vite-node test/quizFeedback.render.test.jsx",
+    "test:fnas": "node --test test/*.test.js"
   },
   "dependencies": {
     "better-sqlite3": "^9.4.3",
