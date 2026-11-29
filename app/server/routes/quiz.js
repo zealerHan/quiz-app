@@ -273,6 +273,7 @@ router.post('/api/session/start', (req, res) => {
   const cycleId = cycle?.id || 'default';
 
   let isRemediation = false;
+  let staleSessionId = null;   // 待作废的空壳 session，与新建放同一事务
 
   // 非练习模式校验
   if (!isPractice) {
@@ -322,7 +323,11 @@ router.post('/api/session/start', (req, res) => {
         return res.status(400).json({ error: '答题已中断，请联系管理员重置后再作答', isInterrupted: true });
       }
       // 空壳 → 标记作废，本次直接新建 session（下面 INSERT 会建新的）
-      db.prepare(`UPDATE sessions SET is_deleted=1 WHERE id=?`).run(interrupted.id);
+      // 2026-11-29：作废旧 session 和新建 session 必须在同一事务里。
+      // 分开写时若「作废」成功而「新建」失败（磁盘满/BUSY/进程被杀），
+      // 这个人既没有新 session 也没了旧 session，重进答题直接报错，
+      // 而库里查不到任何残留，管理员无从判断该重置谁。
+      staleSessionId = interrupted.id;
     }
 
     // 3. 本轮已完成过正式答题（复查授权时允许重答）
@@ -335,9 +340,17 @@ router.post('/api/session/start', (req, res) => {
     if (done && !isRemediation) return res.status(400).json({ error: '本轮已完成答题，无需重复作答', alreadyDone: true });
   }
 
-  const r = db.prepare('INSERT INTO sessions (staff_id,staff_name,cycle_id,is_practice,is_remediation) VALUES (?,?,?,?,?)')
-    .run(staffId, staffName, cycleId, isPractice ? 1 : 0, isRemediation ? 1 : 0);
-  res.json({ sessionId: r.lastInsertRowid, cycleId: cycle?.id, isRemediation });
+  // 作废旧空壳 + 建新 session 同一事务：要么两个都成，要么都不发生
+  let newSessionId;
+  db.transaction(() => {
+    if (staleSessionId != null) {
+      db.prepare(`UPDATE sessions SET is_deleted=1 WHERE id=?`).run(staleSessionId);
+    }
+    const r = db.prepare('INSERT INTO sessions (staff_id,staff_name,cycle_id,is_practice,is_remediation) VALUES (?,?,?,?,?)')
+      .run(staffId, staffName, cycleId, isPractice ? 1 : 0, isRemediation ? 1 : 0);
+    newSessionId = r.lastInsertRowid;
+  })();
+  res.json({ sessionId: newSessionId, cycleId: cycle?.id, isRemediation });
 });
 
 // AI scoring (DashScope Qwen or keyword fallback)

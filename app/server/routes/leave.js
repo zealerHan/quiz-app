@@ -2429,21 +2429,30 @@ router.post('/api/leave/week-batch/report', adminAuth, (req, res) => {
     const weekKey = isoWeekKey(new Date(weekStart + 'T00:00:00'));
     const now = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' });
 
-    const exists = db.prepare('SELECT id FROM leave_batches WHERE week_key=?').get(weekKey);
-    if (exists) {
-      db.prepare('UPDATE leave_batches SET reported_at=? WHERE week_key=?').run(now, weekKey);
-    } else {
-      db.prepare(`INSERT INTO leave_batches (week_key, week_start, week_end, quota_base, reported_at, created_by)
-                  VALUES (?,?,?,?,?,?)`).run(weekKey, weekStart, weekEnd, DEFAULT_QUOTA, now, 'admin');
-    }
+    // 2026-11-29 加事务：这两步必须同生共死。
+    // 原来分开写，若第①步成功后第②步失败（进程被杀、磁盘满、SQLITE_BUSY），
+    // 结果就是 leave_batches 显示「已报车场组」但 leave_records 仍停在 locked，
+    // 教员看到已报不会重报，这一周的休假记录永远卡在 locked 状态，
+    // 而且没有任何报错提示，只能人工翻库才发现。
+    let advanced = 0;
+    db.transaction(() => {
+      const exists = db.prepare('SELECT id FROM leave_batches WHERE week_key=?').get(weekKey);
+      if (exists) {
+        db.prepare('UPDATE leave_batches SET reported_at=? WHERE week_key=?').run(now, weekKey);
+      } else {
+        db.prepare(`INSERT INTO leave_batches (week_key, week_start, week_end, quota_base, reported_at, created_by)
+                    VALUES (?,?,?,?,?,?)`).run(weekKey, weekStart, weekEnd, DEFAULT_QUOTA, now, 'admin');
+      }
 
-    // 本周已批准的记录推进到 reported
-    const upd = db.prepare(`
-      UPDATE leave_records SET status='reported', updated_at=datetime('now','localtime')
-      WHERE start_date <= ? AND end_date >= ? AND status='locked'
-    `).run(weekEnd, weekStart);
+      // 本周已批准的记录推进到 reported
+      const upd = db.prepare(`
+        UPDATE leave_records SET status='reported', updated_at=datetime('now','localtime')
+        WHERE start_date <= ? AND end_date >= ? AND status='locked'
+      `).run(weekEnd, weekStart);
+      advanced = upd.changes;
+    })();
 
-    res.json({ ok: true, week_key: weekKey, reported_at: now, advanced: upd.changes });
+    res.json({ ok: true, week_key: weekKey, reported_at: now, advanced });
   } catch (e) {
     res.status(500).json({ error: String(e.message) });
   }
