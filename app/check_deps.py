@@ -5,11 +5,20 @@
 npm run build 通过、md5 一致、容器 healthy、公网 200，五道闸全拦不住，
 只有真渲染到那一页才崩。这个脚本把这类错误提前到本地。
 
-判据：文件里出现的「大写开头组件」和「小写函数调用」必须满足其一：
+判据：文件里出现的「大写开头组件」「小写函数调用」「全大写常量」必须满足其一：
   ① 本文件定义（function / const / var）
   ② 本文件 import（default 或 named）
   ③ 从相对路径模块 import，且该模块确实 export 了这个名字
   ④ JavaScript 内建 / 浏览器全局 API
+
+2026-11-29 补第三条判据（全大写常量）：
+  原先只查 <Xxx> 组件和 xxx( 调用，CIRCLE_NUMS 这类常量两边都不沾，
+  43db923 抽 QuizFeedback 时漏搬它，反馈面板一渲染就 ReferenceError，
+  4 个人答题全卡在第 1 题，而这脚本当时报「✓ 所有文件依赖完整」。
+  现在形如 CIRCLE_NUMS / LEAVE_ABBR（≥2 个大写段带下划线）的引用也会被查。
+
+注意：本脚本只是静态启发式，仍有已知误报（函数参数解构、对象方法名如
+constructor/render）。它是「提前发现」而非「绝对可靠」，判断要人工过一遍。
 
 用法：
   python3 check_deps.py              # 检查全部
@@ -105,6 +114,26 @@ def check(path):
         if name in defined or name in BUILTIN or name in skip:
             continue
         problems.append((name, "函数调用"))
+
+    # ── 全大写常量引用（2026-11-29 补）────────────────────────────────────
+    # 盲区成因：CIRCLE_NUMS 既不是 <Xxx> 组件、也不是 xxx( 调用，
+    # 前两条正则都碰不到它。43db923 抽 QuizFeedback 时漏搬这个常量，
+    # 面板一渲染就 ReferenceError，4 人答题全卡在第 1 题，
+    # 而这个脚本当时报的是「✓ 所有文件依赖完整」。
+    #
+    # 判据：形如 CIRCLE_NUMS / LEAVE_ABBR 的标识符（≥2 个大写段，必须带下划线），
+    # 若既不在本文件定义、也不是 import 来的，就报出来。
+    # 单段全大写（key、i、n 之类不会命中；API、URL 等常见词走白名单）不查，
+    # 避免把 'OK'、'zh' 这类字面量当成引用。
+    CONST_OK = set("""API URL URI ID DB ASR TTS AI UI UX HTTP HTTPS JSON SQL SSE
+                      OK NULL NaN MAX MIN EUR USD CNY UTF KB MB GB MS""".split())
+    for m in re.finditer(r"(?<![\w.$])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b", src):
+        name = m.group(1)
+        if name in defined or name in BUILTIN or name in CONST_OK:
+            continue
+        # 排除对象属性写法 obj.CIRCLE_NUMS（前面已有 $ 排除）和字符串里的
+        problems.append((name, "全大写常量"))
+
     return sorted(set(problems))
 
 
