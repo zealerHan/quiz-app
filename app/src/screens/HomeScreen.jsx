@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { SHOW_LEADERBOARD, api, apiJson, AppModal } from "../shared.jsx";
 import { SquareModuleCard } from "../ModuleCard.jsx";
+import ShiftCalendar from "../ShiftCalendar.jsx";
 
 // HOME
 function HomeScreen({ user, nav }) {
