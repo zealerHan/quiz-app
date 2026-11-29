@@ -1101,6 +1101,63 @@ router.post('/api/admin/questions/batch-save', adminAuth, (req, res) => {
 });
 
 // ─── 手动选题（管理员指定本次答题题目）───────────────────────────────────
+// ─── 组员首页用的两个只读接口（2026-11-29 新增）──────────────────────────
+// 背景：HomeScreen 原来让组员端直接调 /api/admin/members 和
+// /api/admin/pinned-questions，并且在源码里硬编码了管理员密码。
+// 结果这个密码被打进 HomeScreen-*.js 公开发布，任何人 View Source
+// 就能拿到，再用它调所有管理员接口 —— 实测可直接拉全组名单、改题库、
+// 重置成绩。这是本系统最严重的安全问题。
+//
+// 改法：给首页需要的字段单独开两个只读接口，字段最小化。
+// 不给组员开放 admin 接口本身（那会连带泄露 phone_tail、avg_score 等）。
+
+// 首页「今日应参加/已完成」人数：只返回聚合数字，不返回人名名单
+router.get('/api/home/shift-stats', (req, res) => {
+  try {
+    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
+    const rows = db.prepare(`
+      SELECT s.is_exempt, s.is_cp, s.is_leader, s.last_at
+      FROM staff s
+    `).all();
+    const regular = rows.filter(m => !m.is_exempt && !m.is_cp && !m.is_leader);
+    const done = regular.filter(m => {
+      if (!m.last_at) return false;
+      const d = new Date(m.last_at);
+      return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }) === today;
+    }).length;
+    res.json({ total: regular.length, done });
+  } catch (e) {
+    res.json({ total: 0, done: 0 });
+  }
+});
+
+// 首页「今日待答抽问」：只返回判定是否已布置所需的最小信息。
+// 不返回题目正文和参考答案 —— 首页只用来显示「待答 · N题」，
+// 正文由答题接口下发（否则没登录的人也能看到答案）。
+router.get('/api/home/pinned-info', (req, res) => {
+  try {
+    const val = getSetting('pinned_questions');
+    if (!val) return res.json({ active: false });
+    const pinned = JSON.parse(val);
+    const cycle = getCurrentCycle();
+    const hasContent = (pinned.ids?.length > 0)
+      || (pinned.mode === 'random' && (pinned.bank_id || pinned.bank_ids?.length > 0))
+      || pinned.mode === 'emergency';
+    // 跨套班失效：created_date 早于本套班开始日 → 视为未发布
+    const stale = cycle?.start_date && pinned.created_date && pinned.created_date < cycle.start_date;
+    const active = hasContent && !stale;
+    res.json({
+      active,
+      count: pinned.ids?.length || pinned.count || 0,
+      scope: pinned.scope || 'none',
+      mode: pinned.mode || 'manual',
+      created_date: pinned.created_date || null,
+    });
+  } catch {
+    res.json({ active: false });
+  }
+});
+
 router.get('/api/admin/pinned-questions', adminAuth, (req, res) => {
   const cycle = getCurrentCycle();
   const cycleInfo = cycle ? { id: cycle.id, label: cycle.label, start_date: cycle.start_date } : null;

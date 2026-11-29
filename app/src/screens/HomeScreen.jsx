@@ -90,31 +90,27 @@ function HomeScreen({ user, nav }) {
       setLbTotalFull(rows);
     }).catch(() => {});
 
-    fetch('/api/admin/members', { headers: { 'x-admin-password': 'admin530' } })
-      .then(r => r.json()).then(members => {
-        const todayStr = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
-        const regular = members.filter(m => !m.is_exempt && !m.is_cp && !m.is_leader);
-        setPeriodTotal(regular.length);
-        // last_at is UTC ISO string; convert to CST date for comparison
-        setPeriodDone(regular.filter(m => {
-          if (!m.last_at) return false;
-          const d = new Date(m.last_at);
-          return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }) === todayStr;
-        }).length);
+    // 2026-11-29 改：原来这里调 /api/admin/members 并在源码里硬编码管理员密码，
+    // 密码被打进 HomeScreen-*.js 公开发布，任何人可据此调所有管理员接口。
+    // 现改调只返回聚合数字的公开接口，不再需要密码。
+    apiJson('/api/home/shift-stats')
+      .then(st => {
+        setPeriodTotal(st.total || 0);
+        setPeriodDone(st.done || 0);
       }).catch(() => {});
 
     apiJson('/api/banks').then(banks => {
       setActiveBank(banks.find(b => b.is_default) || banks.find(b => b.is_active) || banks[0]);
     }).catch(() => {});
 
-    fetch('/api/admin/pinned-questions', { headers: { 'x-admin-password': 'admin530' } })
-      .then(r => r.json()).then(p => {
+    // 2026-11-29 改：同上，不再带管理员密码调 admin 接口，
+    // 也避免把题目正文/参考答案传到首页。
+    apiJson('/api/home/pinned-info')
+      .then(p => {
+        if (!p || !p.active) return setPinnedInfo(null);
         const todayStr = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
-        const hasContent = (p.ids?.length > 0) || (p.mode === 'random' && (p.bank_id || p.bank_ids?.length > 0)) || p.mode === 'emergency';
-        const active = hasContent && (
-          (p.scope === 'today' && p.created_date === todayStr) || p.scope === 'shift'
-        );
-        setPinnedInfo(active ? p : null);
+        const active = (p.scope === 'today' && p.created_date === todayStr) || p.scope === 'shift';
+        setPinnedInfo(active ? { count: p.count, mode: p.mode, scope: p.scope } : null);
       }).catch(() => {});
 
     // 车间任务状态
