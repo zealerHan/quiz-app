@@ -303,13 +303,27 @@ router.post('/api/session/start', (req, res) => {
       }
     }
     // 2. 本轮有未完成的中断 session → 必须由管理员重置后才能重答
+    //    例外（2026-11-29）：一道题都没答的「空壳」session 直接复用，不拦。
+    //    原因：点一下答题、网络抖一下就产生一个空壳，若也按「中断」处理，
+    //    用户从此自锁，每次都要找管理员重置（郭文亮 11-26 就卡在这）。
+    //    判据用 answers 表计数，不用 sessions.q_count —— 后者只在交卷时写入，
+    //    答题中途恒为 0，拿它判断分不出「没答」和「答了1题崩了」。
     const interrupted = db.prepare(`
-      SELECT id FROM sessions
-      WHERE staff_id=? AND cycle_id=? AND completed=0
-        AND COALESCE(is_practice,0)=0 AND COALESCE(is_deleted,0)=0
+      SELECT s.id,
+             (SELECT COUNT(*) FROM answers a WHERE a.session_id=s.id) AS answered
+      FROM sessions s
+      WHERE s.staff_id=? AND s.cycle_id=? AND s.completed=0
+        AND COALESCE(s.is_practice,0)=0 AND COALESCE(s.is_deleted,0)=0
       LIMIT 1
     `).get(staffId, cycleId);
-    if (interrupted) return res.status(400).json({ error: '答题已中断，请联系管理员重置后再作答', isInterrupted: true });
+    if (interrupted) {
+      if (interrupted.answered > 0) {
+        // 真答过题 → 维持原拦截，需管理员重置
+        return res.status(400).json({ error: '答题已中断，请联系管理员重置后再作答', isInterrupted: true });
+      }
+      // 空壳 → 标记作废，本次直接新建 session（下面 INSERT 会建新的）
+      db.prepare(`UPDATE sessions SET is_deleted=1 WHERE id=?`).run(interrupted.id);
+    }
 
     // 3. 本轮已完成过正式答题（复查授权时允许重答）
     const done = db.prepare(`

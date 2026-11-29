@@ -26,6 +26,7 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
   const [sessionId,setSessionId]=useState(null);
   const [qi,setQi]=useState(0);
   const [phase,setPhase]=useState("loading");
+  const [interruptMsg,setInterruptMsg]=useState('答题已中断，请联系管理员重置后再作答');
   const [editMode,setEditMode]=useState(false);
   const [transcript,setTranscript]=useState("");
   const [transcriptItems,setTranscriptItems]=useState([]);
@@ -96,7 +97,7 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
     Promise.all([
       apiJson(qUrl),
       api("/api/session/start",{method:"POST",body:JSON.stringify({staffId:user.staffId,staffName:user.name,isPractice,deviceId:getDeviceId()})})
-        .then(async r=>{ const d=await r.json(); if(!r.ok){ const err=new Error(d.error||'启动失败'); err.alreadyDone=d.alreadyDone; err.shiftDeadline=d.shiftDeadline; throw err; } return d; })
+        .then(async r=>{ const d=await r.json(); if(!r.ok){ const err=new Error(d.error||'启动失败'); err.alreadyDone=d.alreadyDone; err.shiftDeadline=d.shiftDeadline; err.isInterrupted=d.isInterrupted; throw err; } return d; })
     ]).then(([qData,sData])=>{
       setQuestions(qData.questions||[]);
       setSessionId(sData.sessionId);
@@ -105,7 +106,7 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
         const today=new Date().toISOString().slice(0,10);
         localStorage.setItem('quiz_inprogress',JSON.stringify({staffId:user.staffId,date:today,answered:0,total:(qData.questions||[]).length}));
       }
-    }).catch(err=>{ if(err.alreadyDone){ localStorage.removeItem('quiz_inprogress'); setPhase("already_done"); } else if(err.shiftDeadline){ localStorage.removeItem('quiz_inprogress'); setPhase("shift_deadline"); } else setPhase("error"); });
+    }).catch(err=>{ if(err.alreadyDone){ localStorage.removeItem('quiz_inprogress'); setPhase("already_done"); } else if(err.shiftDeadline){ localStorage.removeItem('quiz_inprogress'); setPhase("shift_deadline"); } else if(err.isInterrupted){ localStorage.removeItem('quiz_inprogress'); setInterruptMsg(err.message||'答题已中断，请联系管理员重置后再作答'); setPhase("interrupted"); } else setPhase("error"); });
     navigator.mediaDevices?.getUserMedia({audio:{sampleRate:16000,channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}})
       .then(s=>{audioStreamRef.current=s;})
       .catch(()=>{});
@@ -558,6 +559,18 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
         <div style={{fontSize:40,marginBottom:12}}>✅</div>
         <div style={{color:"var(--text-on-media)",fontSize:18,fontWeight:700,marginBottom:8}}>本轮已完成答题</div>
         <div style={{color:"var(--p-white-100-a45)",fontSize:13,lineHeight:1.7,marginBottom:24}}>每套班（白夜早）只需完成一次答题<br/>下一轮开始后即可继续<br/>您可以在练习板块中继续沉淀</div>
+        <button onClick={onBack} style={{padding:"10px 28px",borderRadius:8,border:"1px solid var(--p-white-100-a20)",background:"none",color:"var(--text-on-media)",fontSize:14,cursor:"pointer"}}>返回首页</button>
+      </div>
+    </div>
+  );
+  if (phase==="interrupted") return (
+    <div style={{position:"relative",width:"100%",height:"100vh",display:"flex",alignItems:"center",justifyContent:"center",flexDirection:"column",gap:12,background:"var(--p-navy-04)"}}>
+      <div style={{position:"absolute",inset:0,backgroundImage:"var(--img-quiz)",backgroundSize:"cover",backgroundPosition:"center",filter:"var(--img-quiz-dim-filter)",pointerEvents:"none"}}/>
+      <div style={{position:"absolute",inset:0,background:"var(--img-quiz-tint)",pointerEvents:"none"}}/>
+      <div style={{position:"relative",zIndex:1,textAlign:"center",padding:"0 32px"}}>
+        <div style={{fontSize:40,marginBottom:12}}>⚠️</div>
+        <div style={{color:"var(--text-on-media)",fontSize:18,fontWeight:700,marginBottom:8}}>答题已中断</div>
+        <div style={{color:"var(--p-white-100-a45)",fontSize:13,lineHeight:1.7,marginBottom:24}}>{interruptMsg}</div>
         <button onClick={onBack} style={{padding:"10px 28px",borderRadius:8,border:"1px solid var(--p-white-100-a20)",background:"none",color:"var(--text-on-media)",fontSize:14,cursor:"pointer"}}>返回首页</button>
       </div>
     </div>
