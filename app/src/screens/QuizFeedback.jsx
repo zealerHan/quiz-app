@@ -1,5 +1,5 @@
 import { Badge } from "../shared.jsx";
-import { splitToItems, hasOverlap } from "./quizText.js";
+import { splitToItems, hasOverlap, CIRCLE_NUMS } from "./quizText.js";
 
 /* ─── 答题反馈面板（2026-11-29 从 QuizScreen 抽出）─────────────────────
  *

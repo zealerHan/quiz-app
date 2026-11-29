@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { api, apiJson, AppModal, Badge, ScoreRing, MiniBar } from "../shared.jsx";
 import QuizFeedback from "./QuizFeedback.jsx";
-import { splitToItems, hasOverlap } from "./quizText.js";
+import { splitToItems, hasOverlap, CIRCLE_NUMS } from "./quizText.js";
 import { getDeviceId } from "../deviceId.js";
 
 // 返回各小问文案；非三问合一的题返回 null（走原有单段录音流程）
@@ -18,7 +18,7 @@ function segmentStem(text){
   return i > 0 ? String(text).slice(0, i) + '。' : (text||'');
 }
 
-const CIRCLE_NUMS = ['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'];
+// CIRCLE_NUMS 已移到 quizText.js（QuizFeedback 也要用），此处改为 import
 
 // ─── NEW: Quiz Screen ──────────────────────────────────────────────────────
 function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }) {
