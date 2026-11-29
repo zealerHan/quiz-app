@@ -1,5 +1,18 @@
 # 乘务系统代码优化 — 交接文档
 
+> ## 📌 勘误记录（2026-11-29 第二轮，peixun profile 实测复核后补）
+>
+> 本文件第一版有三处不准确，已在正文改掉，此处留痕：
+>
+> | 原记录 | 实际 | 说明 |
+> |:--|:--|:--|
+> | 「9 个组员端页面全部分包」 | 11 个 lazy，但 `LeaveScreen` / `ShiftCalendar` / `WallScreen` 是**静态 import**，1,258 行烤进主包 | 见第三节勘误框 |
+> | `login_devices 38` | **166** | 11-26 修复设备指纹后每天新增，38 是旧数 |
+> | `sessions ~1533` | **1541** | 正常的答题增长 |
+>
+> **另一处口径提醒**：主包 182.9 KB 是**磁盘大小**，浏览器实际传输 62.4 KB（gzip）。
+> 说「登录页下载 182KB」是混淆口径，实测见第三节。
+
 > **写于 2026-11-29，从 default profile 交接给 peixun profile**
 > 交接原因：优化线在 default 会话里跑得太长，上下文膨胀，用户要腾出那边处理其他事。
 >
@@ -93,7 +106,7 @@ app/src/deviceId.js                     22 行   getDeviceId（本轮新建）
 app/src/main.jsx                        34 行
 ```
 
-### screens/ 7,120 行（全部 lazy 加载）
+### screens/ 7,120 行（其中 3 个文件是静态 import，未分包）
 
 ```
 WorkshopScreen.jsx    2,246 行  ← 全项目最大的文件，比 AdminScreen 还大
@@ -111,6 +124,24 @@ HistoryScreen.jsx        67 行
 BanksPreviewScreen.jsx   54 行
 ResultScreen.jsx         53 行
 ```
+
+> ⚠️ **勘误（2026-11-29，peixun profile 接手时实测发现）**
+>
+> 上面「全部 lazy 加载」不成立。实际有 3 个文件是**静态 import，被烤进主包**：
+>
+> ```
+> App.jsx:23  import LeaveScreen from "./screens/LeaveScreen.jsx";   751 行  静态
+> App.jsx:24  import ShiftCalendar from "./ShiftCalendar.jsx";       197 行  静态
+> App.jsx:25  import WallScreen from "./screens/WallScreen.jsx";     310 行  静态
+> ```
+>
+> 证据：`dist/assets/` 只有 11 个 chunk，**没有 LeaveScreen**；主包内能 grep 到「我的假期」。
+>
+> 影响：主包 gzip 后约 58 KB，其中这 1,258 行贡献约 4 KB。**不是 120KB 级别的问题**——
+> 182.9 KB 是磁盘大小，浏览器实际传输只有 62.4 KB（gzip），两个口径不要混。
+>
+> `WallScreen` 被 `SHOW_WALL=false` 挡住不渲染，但代码照样打包下载，理论上改条件 import
+> 能省一点；`LeaveScreen` 是组员高频页，拆不拆要看首屏需要，**未评估**。
 
 ### screens/admin/ 4,217 行
 
@@ -281,7 +312,7 @@ ssh HanYing@192.168.100.20 'docker exec peixun sh -c "grep ADMIN1_PASSWORD /app/
        备份脚本 /vol2/docker/peixun/backup-db.sh
 风险   备份文件存在 ≠ 能恢复。可能损坏、半截、恢复后数据不全
 建议   做一次恢复演练到影子库，比对关键表行数
-       answers 4,380 / sessions ~1533 / questions 269 / staff 41
+       answers 4,380 / sessions 1541 / questions 269 / staff 41
        leave_records 130 / shift_calendar 730 / leave_quota 82 / login_devices 38
 ```
 
@@ -376,7 +407,7 @@ ssh HanYing@192.168.100.20 'docker exec peixun sh -c "grep ADMIN1_PASSWORD /app/
 ```
 answers 4,380 / sessions ~1533 / questions 269 / staff 41
 leave_records 130 / shift_calendar 730 / leave_quota 82 / leave_rights 0
-login_devices 38 / 15 个索引
+login_devices 166 / 索引 34 总数（用户自建 15 + SQLite 自动 19）
 
 2026 年休：41 人 / 245 / 230 / 15（在编 30 人 185 + 车峰 11 人 60）
 2026 四项合计（在编 30 人）：额度 285 / 已休 253 / 剩余 35
