@@ -2227,41 +2227,85 @@ router.get('/api/qrcode', async (req, res) => {
 });
 
 router.post('/api/admin/login',(req,res)=>{ _adminMap[req.body.password]?res.json({ok:true}):res.status(401).json({error:'密码错误'}); });
-// ─── 讯飞 TTS ──────────────────────────────────────────────────────────────
+// ─── 语音合成（2026-11-29 换成阿里 DashScope CosyVoice）──────────────────────
+// 原实现走讯飞 TTS，但 XFYUN_APP_ID/API_KEY/API_SECRET 从未配置过，
+// /api/tts 一直返回 500「讯飞未配置」，前端 speak() 静默 catch 掉了，
+// 所以答题时的题目朗读和评分播报一直是哑的，没人发现。
+// 改用已有的 DASHSCOPE_API_KEY + cosyvoice-v3-flash（音色 longanyang），
+// 不新增任何账号或依赖（ws 模块 ASR 已在用）。
+const TTS_VOICE = 'longanyang';
+const TTS_MODEL = 'cosyvoice-v3-flash';
+
 router.post('/api/tts', async (req, res) => {
-  const text = req.body.text || '';
-  if (!text) return res.status(400).json({error:'no text'});
-  const appId = process.env.XFYUN_APP_ID;
-  const apiKey = process.env.XFYUN_API_KEY;
-  const apiSecret = process.env.XFYUN_API_SECRET;
-  if (!appId||!apiKey||!apiSecret) return res.status(500).json({error:'讯飞未配置'});
-  // 生成鉴权URL
-  const host = 'tts-api.xfyun.cn';
-  const date = new Date().toUTCString();
-  const signStr = `host: ${host}\ndate: ${date}\nGET /v2/tts HTTP/1.1`;
-  const sign = crypto.createHmac('sha256', apiSecret).update(signStr).digest('base64');
-  const auth = Buffer.from(`api_key="${apiKey}", algorithm="hmac-sha256", headers="host date request-line", signature="${sign}"`).toString('base64');
-  const wsUrl = `wss://${host}/v2/tts?authorization=${auth}&date=${encodeURIComponent(date)}&host=${host}`;
+  const text = String(req.body.text || '').slice(0, 2000);
+  if (!text.trim()) return res.status(400).json({ error: 'no text' });
+  const key = process.env.DASHSCOPE_API_KEY;
+  if (!key) return res.status(500).json({ error: 'DASHSCOPE_API_KEY 未配置' });
+
+  const taskId = 'tts-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
   const chunks = [];
-  const ws = new WebSocket(wsUrl);
+  let settled = false;
+
+  const done = (result) => {
+    if (settled) return;
+    settled = true;
+    try { ws.close(); } catch (e) {}
+    clearTimeout(timer);
+    if (result.err) return res.status(500).json({ error: result.err });
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(Buffer.concat(chunks));
+  };
+
+  const ws = new WebSocket('wss://dashscope.aliyuncs.com/api-ws/v1/inference', {
+    headers: { 'Authorization': 'bearer ' + key }
+  });
+
+  const timer = setTimeout(() => done({ err: '语音合成超时' }), 25000);
+
   ws.on('open', () => {
     ws.send(JSON.stringify({
-      common:{app_id:appId},
-      business:{aue:'lame',auf:'audio/L16;rate=16000',vcn:'x4_xiaoyan',speed:50,volume:80,pitch:50,tte:'UTF8'},
-      data:{status:0,text:Buffer.from(text).toString('base64')}
+      header: { action: 'run-task', task_id: taskId, streaming: 'duplex' },
+      payload: {
+        task_group: 'audio', task: 'tts', function: 'SpeechSynthesizer',
+        model: TTS_MODEL,
+        parameters: {
+          text_type: 'PlainText', format: 'mp3', sample_rate: 24000,
+          volume: 60, rate: 1, pitch: 1, voice: TTS_VOICE
+        },
+        input: {}
+      }
     }));
   });
-  ws.on('message', d => {
-    const msg = JSON.parse(d);
-    if (msg.data?.audio) chunks.push(Buffer.from(msg.data.audio,'base64'));
-    if (msg.data?.status===2) ws.close();
+
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) { chunks.push(Buffer.from(data)); return; }
+    let msg;
+    try { msg = JSON.parse(data.toString()); } catch (e) { return; }
+    const ev = msg.header && msg.header.event;
+
+    if (ev === 'task-started') {
+      ws.send(JSON.stringify({
+        header: { action: 'continue-task', task_id: taskId, streaming: 'duplex' },
+        payload: { input: { text } }
+      }));
+      // 留 300ms 让服务端收完文本，再通知结束（发太快会 task-failed）
+      setTimeout(() => {
+        try {
+          ws.send(JSON.stringify({
+            header: { action: 'finish-task', task_id: taskId, streaming: 'duplex' },
+            payload: { input: {} }
+          }));
+        } catch (e) {}
+      }, 300);
+    } else if (ev === 'task-finished') {
+      done({});
+    } else if (ev === 'task-failed') {
+      done({ err: (msg.header && msg.header.error_message) || '语音合成失败' });
+    }
   });
-  ws.on('close', () => {
-    const audio = Buffer.concat(chunks);
-    res.setHeader('Content-Type','audio/mpeg');
-    res.send(audio);
-  });
-  ws.on('error', e => res.status(500).json({error:e.message}));
+
+  ws.on('error', (e) => done({ err: e.message }));
 });
 
 

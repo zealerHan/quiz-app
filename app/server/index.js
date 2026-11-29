@@ -294,10 +294,12 @@ httpServer.on('error', (err) => {
 httpServer.listen(PORT,'0.0.0.0',()=>{
   const nets=os.networkInterfaces(); let ip='localhost';
   for(const n of Object.values(nets)) for(const i of n) if(i.family==='IPv4'&&!i.internal){ip=i.address;break;}
-  const spark=process.env.XFYUN_APP_ID&&process.env.XFYUN_APP_ID!=='你的AppID';
+  const spark=process.env.DEEPSEEK_API_KEY||process.env.DASHSCOPE_API_KEY;
   console.log(`\n🚇 武汉地铁5号线 · 乘务四组 乘务系统\n${'═'.repeat(40)}`);
   console.log(`  本机: http://localhost:${PORT}  内网: http://${ip}:${PORT}`);
-  console.log(`  AI评分: ${spark?'✅ 讯飞星火':'⚠  关键词模式（未配置讯飞）'}\n`);
+  console.log(`  AI评分: ${spark?'✅ 已配置':'⚠  关键词模式（未配置）'}`);
+  console.log(`  语音识别: ${process.env.DASHSCOPE_API_KEY?'✅ DashScope Paraformer':'⚠  未配置 DASHSCOPE_API_KEY'}`);
+  console.log(`  语音合成: ${process.env.DASHSCOPE_API_KEY?'✅ DashScope CosyVoice':'⚠  未配置 DASHSCOPE_API_KEY'}\n`);
 });
 
 // ─── 讯飞 IAT WebSocket 代理 ─────────────────────────────────────────────────
