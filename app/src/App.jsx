@@ -6,6 +6,7 @@ import { SquareModuleCard } from "./ModuleCard.jsx";
 // 这两个页面组员基本不碰，等真进到那页再下载。
 import "./styles.css";
 import { lazy, Suspense } from "react";
+import { getDeviceId } from "./deviceId.js";
 const WorkshopScreen = lazy(() => import("./screens/WorkshopScreen.jsx"));
 const AdminScreen = lazy(() => import("./screens/AdminScreen.jsx"));
 // 组员端页面分包（2026-11-29）：原来 9 个页面全静态打包进主包，
@@ -28,16 +29,6 @@ import WallScreen from "./screens/WallScreen.jsx";   // WallCardBody 已不用�
 // 目的不是精确识别设备（伪造很容易），而是让同一台手机有个稳定的标识 ——
 // 班长就能看出「同一个人今天用了两台不同手机答题」。
 // 存 localStorage，换浏览器/清缓存会变，这是已知局限，不影响用途。
-function getDeviceId() {
-  try {
-    let v = localStorage.getItem('quiz_device_id');
-    if (!v) {
-      v = (crypto.randomUUID ? crypto.randomUUID() : 'dev-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));
-      localStorage.setItem('quiz_device_id', v);
-    }
-    return v;
-  } catch (_) { return ''; }
-}
 
 // 按需加载时的过渡画面（2026-11-27）。
 // 只在第一次进管理后台/车间培训时出现，通常一闪而过；网络慢时给个明确提示，

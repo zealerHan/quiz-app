@@ -458,20 +458,6 @@ export function DocParseCard({ pwd, banks, onImported }) {
   const hdrs = () => ({ 'x-admin-password': pwd });
   const bankGroups = groupBanksByType(banks);
 
-  const extractEventName = (qs) => {
-    for (const q of qs) {
-      const m = (q.text||'').match(/\[([^\]]{4,50})\]/);
-      if (m) return m[1];
-    }
-    return '';
-  };
-
-  const INCIDENT_TEMPLATES = ['请简要描述事件发生的经过','乘务员在事件中存在哪些问题','事件的整改措施及反思有哪些'];
-  const addTemplate = t => {
-    const lines = customText.split('\n').map(s=>s.trim()).filter(Boolean);
-    if (lines.includes(t)) return;
-    setCustomText(prev => prev.trim() ? prev.replace(/\s+$/,'') + '\n' + t : t);
-  };
 
   const selectCat = (key) => {
     setDestCat(key);

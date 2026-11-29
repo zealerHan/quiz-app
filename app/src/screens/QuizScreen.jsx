@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { api, apiJson, AppModal, Badge, ScoreRing, MiniBar } from "../shared.jsx";
 import QuizFeedback from "./QuizFeedback.jsx";
 import { splitToItems, hasOverlap } from "./quizText.js";
+import { getDeviceId } from "../deviceId.js";
 
 // 返回各小问文案；非三问合一的题返回 null（走原有单段录音流程）
 function parseSegments(text){
