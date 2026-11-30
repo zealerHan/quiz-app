@@ -157,27 +157,25 @@ router.put('/api/staff/:id', adminAuth, (req, res) => {
   // 不写的话，历史月份的培训名单会跟着当前 is_cp 漂移（2026-11-30 的 bug）。
   // 生效日 = 今天（人员调整按月底做，当天起算新状态）。
   if (before && ((before.is_cp ? 1 : 0) !== (is_cp ? 1 : 0))) {
-    const today = new Date().toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' })
-      .split('/').map(x => x.padStart(2, '0')).join('-');
+    const now = new Date();
+    const sh = new Date(now.getTime() + 8 * 3600 * 1000); // Asia/Shanghai
+    const today = sh.toISOString().slice(0, 10);
     try {
       const open = db.prepare(
         'SELECT * FROM staff_cp_history WHERE staff_id=? AND to_date IS NULL ORDER BY from_date DESC LIMIT 1'
       ).get(req.params.id);
-      if (open) {
-        // 上一条未闭合：昨天为它的最后一天
-        const d = new Date(today + 'T00:00:00');
-        d.setDate(d.getDate() - 1);
-        const yest = d.toISOString().slice(0, 10);
-        if (open.from_date > yest) {
-          // 同一天内反复切换：直接改这条，不造 0 天的区间
-          db.prepare('UPDATE staff_cp_history SET is_cp=?, note=? WHERE id=?')
-            .run(is_cp ? 1 : 0, `当日变更 → ${is_cp ? '车峰' : '班组'}`, open.id);
-        } else {
-          db.prepare('UPDATE staff_cp_history SET to_date=? WHERE id=?').run(yest, open.id);
-          db.prepare('INSERT INTO staff_cp_history (staff_id,from_date,to_date,is_cp,note) VALUES (?,?,NULL,?,?)')
-            .run(req.params.id, today, is_cp ? 1 : 0, `${is_cp ? '转车峰' : '回班组'}（${req.adminName || 'admin'}）`);
-        }
+
+      if (open && open.from_date >= today) {
+        // 同一天内切换（手滑点错当场改回）：直接改这条，不切区间。
+        // 否则会闭合出「昨天结束」再把今天新起，把中间的日子漏掉（2026-11-30 实测踩到）。
+        db.prepare('UPDATE staff_cp_history SET is_cp=?, note=? WHERE id=?')
+          .run(is_cp ? 1 : 0, `当日变更 → ${is_cp ? '车峰' : '班组'}（${req.adminName || 'admin'}）`, open.id);
       } else {
+        if (open) {
+          // 昨天为上一段最后一天
+          const y = new Date(sh.getTime() - 86400000).toISOString().slice(0, 10);
+          db.prepare('UPDATE staff_cp_history SET to_date=? WHERE id=?').run(y, open.id);
+        }
         db.prepare('INSERT INTO staff_cp_history (staff_id,from_date,to_date,is_cp,note) VALUES (?,?,NULL,?,?)')
           .run(req.params.id, today, is_cp ? 1 : 0, `${is_cp ? '转车峰' : '回班组'}（${req.adminName || 'admin'}）`);
       }
