@@ -329,23 +329,38 @@ router.post('/api/leave/rights', adminAuth, (req, res) => {
   const days = Number(total_days) > 0 ? Number(total_days) : def.total_days;
 
   // 同类同一天重复录入直接拦掉，避免额度算两遍
-  const dup = db.prepare(
-    'SELECT id FROM leave_rights WHERE staff_id=? AND kind=? AND event_date=?'
-  ).get(staff_id, kind, event_date);
-  if (dup) return res.status(409).json({ error: `${s.nm} 已有一条 ${def.label}（事件日 ${event_date}），不要重复录入` });
+  // 2026-11-30 事务化：查重(332) → INSERT(337) → 更新 expires_on(345) → 写日志(348)
+  // 原来四个写操作各自独立。风险：
+  //   · 查重和 INSERT 之间能插进同一条，录出两条一样的权益 → 额度算两遍
+  //   · INSERT 成功但 UPDATE expires_on 失败 → 失效日空着，权益永不过期
+  //   · 记录进了但日志没写 → 事后查不到谁录的
+  let dup = null;
+  let info = null;
+  let calc = null;
 
-  const info = db.prepare(
-    `INSERT INTO leave_rights (staff_id, kind, event_date, total_days, cycle_kind, note, created_by)
-     VALUES (?,?,?,?,?,?,?)`
-  ).run(staff_id, kind, event_date, days, def.cycle_kind, note || '', req.adminName || '');
+  db.transaction(() => {
+    dup = db.prepare(
+      'SELECT id FROM leave_rights WHERE staff_id=? AND kind=? AND event_date=?'
+    ).get(staff_id, kind, event_date);
+    if (dup) return;
 
-  // 顺手把最终失效日缓存进表，方便直接查
-  const calc = RIGHTS.computeRight({ kind, event_date, total_days: days }, cstToday());
-  if (calc.cycleEnd) {
-    db.prepare('UPDATE leave_rights SET expires_on=? WHERE id=?').run(calc.cycleEnd, info.lastInsertRowid);
+    info = db.prepare(
+      `INSERT INTO leave_rights (staff_id, kind, event_date, total_days, cycle_kind, note, created_by)
+       VALUES (?,?,?,?,?,?,?)`
+    ).run(staff_id, kind, event_date, days, def.cycle_kind, note || '', req.adminName || '');
+
+    // 顺手把最终失效日缓存进表，方便直接查
+    calc = RIGHTS.computeRight({ kind, event_date, total_days: days }, cstToday());
+    if (calc.cycleEnd) {
+      db.prepare('UPDATE leave_rights SET expires_on=? WHERE id=?').run(calc.cycleEnd, info.lastInsertRowid);
+    }
+
+    writeAdminLog('假期权益', `${s.nm} ${def.label} 事件日${event_date} 共${days}天`, req.adminName);
+  })();
+
+  if (dup) {
+    return res.status(409).json({ error: `${s.nm} 已有一条 ${def.label}（事件日 ${event_date}），不要重复录入` });
   }
-
-  writeAdminLog('假期权益', `${s.nm} ${def.label} 事件日${event_date} 共${days}天`, req.adminName);
   res.json({ ok: true, id: info.lastInsertRowid, computed: calc });
 });
 
@@ -359,11 +374,14 @@ router.patch('/api/leave/rights/:id', adminAuth, (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ev)) return res.status(400).json({ error: '日期格式应为 YYYY-MM-DD' });
   const days = Number(total_days) > 0 ? Number(total_days) : row.total_days;
   const calc = RIGHTS.computeRight({ kind: row.kind, event_date: ev, total_days: days }, cstToday());
-  db.prepare(
-    `UPDATE leave_rights SET event_date=?, total_days=?, note=?, expires_on=?,
-       updated_at=datetime('now','localtime') WHERE id=?`
-  ).run(ev, days, note !== undefined ? note : row.note, calc.cycleEnd, id);
-  writeAdminLog('修改假期权益', `#${id} 事件日${ev} 共${days}天`, req.adminName);
+  // 2026-11-30 加事务：更新权益 + 写日志同生共死（同职责，不该半成功）
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE leave_rights SET event_date=?, total_days=?, note=?, expires_on=?,
+         updated_at=datetime('now','localtime') WHERE id=?`
+    ).run(ev, days, note !== undefined ? note : row.note, calc.cycleEnd, id);
+    writeAdminLog('修改假期权益', `#${id} 事件日${ev} 共${days}天`, req.adminName);
+  })();
   res.json({ ok: true, computed: calc });
 });
 
@@ -372,8 +390,11 @@ router.delete('/api/leave/rights/:id', adminAuth, (req, res) => {
   const id = Number(req.params.id);
   const row = db.prepare('SELECT * FROM leave_rights WHERE id=?').get(id);
   if (!row) return res.status(404).json({ error: '权益记录不存在' });
-  db.prepare('DELETE FROM leave_rights WHERE id=?').run(id);
-  writeAdminLog('删除假期权益', `#${id} ${KIND_LABEL[row.kind] || row.kind} 事件日${row.event_date}`, req.adminName);
+  // 2026-11-30 加事务：删除 + 日志同生共死
+  db.transaction(() => {
+    db.prepare('DELETE FROM leave_rights WHERE id=?').run(id);
+    writeAdminLog('删除假期权益', `#${id} ${KIND_LABEL[row.kind] || row.kind} 事件日${row.event_date}`, req.adminName);
+  })();
   res.json({ ok: true });
 });
 
@@ -516,11 +537,17 @@ router.patch('/api/leave/:id/note', adminAuth, (req, res) => {
   try {
     const id = Number(req.params.id);
     const note = String(req.body?.note ?? '').slice(0, 500);
-    const r = db.prepare(`UPDATE leave_records SET relief_note=?, updated_at=datetime('now','+8 hours')
-      WHERE id=?`).run(note, id);
-    if (!r.changes) return res.status(404).json({ error: '记录不存在' });
-    db.prepare(`INSERT INTO admin_logs (action, detail, operator) VALUES
-      ('休假备注', ?, ?)`).run(`记录id${id} 备注：${note||'(清空)'}`, req.adminName || '管理员');
+    let changes = 0;
+    // 2026-11-30 加事务：更新备注 + 写日志同生共死
+    db.transaction(() => {
+      const r = db.prepare(`UPDATE leave_records SET relief_note=?, updated_at=datetime('now','+8 hours')
+        WHERE id=?`).run(note, id);
+      changes = r.changes;
+      if (!changes) return;
+      db.prepare(`INSERT INTO admin_logs (action, detail, operator) VALUES
+        ('休假备注', ?, ?)`).run(`记录id${id} 备注：${note||'(清空)'}`, req.adminName || '管理员');
+    })();
+    if (!changes) return res.status(404).json({ error: '记录不存在' });
     res.json({ ok: true, id, note });
   } catch (e) {
     console.error('[leave] 备注失败:', e);
@@ -571,14 +598,20 @@ router.post('/api/leave/supplement', adminAuth, (req, res) => {
       });
     }
 
-    const info = db.prepare(`INSERT INTO leave_records
-      (staff_id, leave_type, start_date, end_date, days, status, source, created_by, quota_year, relief_note)
-      VALUES (?,?,?,?,?, 'verified', 'supplement', ?, ?, ?)`)
-      .run(String(staff_id), leave_type, start_date, endD, d, req.adminName || '管理员', Y,
-           String(note || '').slice(0, 500) || null);
+    // 2026-11-30 加事务：业务记录和审计日志必须同生共死。
+    // 原来分开写，若 INSERT 成功但 admin_logs 失败，会出现「假补录无日志」，
+    // 后台查账时对不上。反向失败（日志写了但记录没进）更糟，会留下幽灵日志。
+    let info = null;
+    db.transaction(() => {
+      info = db.prepare(`INSERT INTO leave_records
+        (staff_id, leave_type, start_date, end_date, days, status, source, created_by, quota_year, relief_note)
+        VALUES (?,?,?,?,?, 'verified', 'supplement', ?, ?, ?)`)
+        .run(String(staff_id), leave_type, start_date, endD, d, req.adminName || '管理员', Y,
+             String(note || '').slice(0, 500) || null);
 
-    db.prepare(`INSERT INTO admin_logs (action, detail, operator) VALUES ('休假补录', ?, ?)`)
-      .run(`${s.nm} ${leave_type} ${start_date}~${endD} ${d}天${note ? '（' + note + '）' : ''}`, req.adminName || '管理员');
+      db.prepare(`INSERT INTO admin_logs (action, detail, operator) VALUES ('休假补录', ?, ?)`)
+        .run(`${s.nm} ${leave_type} ${start_date}~${endD} ${d}天${note ? '（' + note + '）' : ''}`, req.adminName || '管理员');
+    })();
 
     res.json({ ok: true, id: info.lastInsertRowid, year: Y });
   } catch (e) {
@@ -597,9 +630,13 @@ router.delete('/api/leave/:id', adminAuth, (req, res) => {
       FROM leave_records r LEFT JOIN staff s ON CAST(s.id AS TEXT)=r.staff_id WHERE r.id=?`).get(id);
     if (!rec) return res.status(404).json({ error: '记录不存在' });
 
-    db.prepare('DELETE FROM leave_records WHERE id=?').run(id);
-    db.prepare(`INSERT INTO admin_logs (action, detail, operator) VALUES ('休假删除', ?, ?)`)
-      .run(`${rec.nm} ${rec.leave_type} ${rec.start_date}~${rec.end_date} ${rec.days}天（id${id}）`, req.adminName || '管理员');
+    // 2026-11-30 加事务：删记录 + 写日志同生共死。
+    // 分开写的风险：记录删了但日志没写，事后追查「这条记录谁删的」查不到。
+    db.transaction(() => {
+      db.prepare('DELETE FROM leave_records WHERE id=?').run(id);
+      db.prepare(`INSERT INTO admin_logs (action, detail, operator) VALUES ('休假删除', ?, ?)`)
+        .run(`${rec.nm} ${rec.leave_type} ${rec.start_date}~${rec.end_date} ${rec.days}天（id${id}）`, req.adminName || '管理员');
+    })();
     res.json({ ok: true, id });
   } catch (e) {
     console.error('[leave] 删除失败:', e);
@@ -625,8 +662,37 @@ router.patch('/api/leave/:id', adminAuth, (req, res) => {
     if (end_date < start_date) return res.status(400).json({ error: '结束日期不能早于开始日期' });
 
     // 改日期/假别就要重新检冲突（排除自己）
-    const conflict = findLeaveConflict(rec.staff_id, start_date, end_date, id);
-    if (conflict && !req.body?.force) {
+    // 2026-11-30 事务化：冲突检测和 UPDATE 原来分开两次数据库往返，
+    // 和 apply 一样有 TOCTOU 竞态 —— 两个管理员同时改两条记录，
+    // 各自都查到「无冲突」，改完就重叠了。管理员操作虽然低频，
+    // 但后台确实可能两个人同时在调（老韩 + 教员）。
+    //
+    // 逻辑：事务内先查冲突，有冲突且没勾 force 就整体放弃；
+    // 没冲突 或 勾了 force 就写。日志区分「修改」和「修改（强制）」，
+    // 后者会注明和哪条并存，便于事后追查。
+    const force = !!req.body?.force;
+    let conflict = null;
+    let wrote = false;
+
+    db.transaction(() => {
+      conflict = findLeaveConflict(rec.staff_id, start_date, end_date, id);
+      if (conflict && !force) return;   // 有冲突且没强制 → 不写
+
+      db.prepare(`UPDATE leave_records SET leave_type=?, start_date=?, end_date=?, days=?,
+          updated_at=datetime('now','+8 hours') WHERE id=?`)
+        .run(leave_type, start_date, end_date, days, id);
+
+      const act = conflict ? '休假修改（强制）' : '休假修改';
+      const tail = conflict ? `（与 id${conflict.id} 并存）` : '';
+      db.prepare(`INSERT INTO admin_logs (action, detail, operator) VALUES (?, ?, ?)`)
+        .run(act,
+           `记录id${id}：${rec.leave_type} ${rec.start_date}~${rec.end_date} ${rec.days}天`
+           + ` → ${leave_type} ${start_date}~${end_date} ${days}天${tail}`,
+           req.adminName || '管理员');
+      wrote = true;
+    })();
+
+    if (!wrote && conflict) {
       return res.status(409).json({
         error: descConflict(conflict) + '如确实需要并存（特殊情形），请勾选强制保存。',
         conflict: {
@@ -636,15 +702,6 @@ router.patch('/api/leave/:id', adminAuth, (req, res) => {
         },
       });
     }
-
-    db.prepare(`UPDATE leave_records SET leave_type=?, start_date=?, end_date=?, days=?,
-        updated_at=datetime('now','+8 hours') WHERE id=?`)
-      .run(leave_type, start_date, end_date, days, id);
-
-    db.prepare(`INSERT INTO admin_logs (action, detail, operator) VALUES ('休假修改', ?, ?)`)
-      .run(`记录id${id}：${rec.leave_type} ${rec.start_date}~${rec.end_date} ${rec.days}天`
-         + ` → ${leave_type} ${start_date}~${end_date} ${days}天`,
-         req.adminName || '管理员');
 
     res.json({ ok: true, id });
   } catch (e) {
@@ -871,50 +928,79 @@ router.post('/api/leave/apply', (req, res) => {
     // 但报错必须说清楚「你已有一条 XX~XX 的记录」，否则组员看不懂，
     // 会以为系统坏了反复重试（2026-11-25 韩思成实例：库里已有拆分的
     // 12-03~12-06 + 12-07~12-10，他重报整段被拒，看不到任何提示）。
-    const dup = db.prepare(`
-      SELECT id, start_date, end_date, status, days FROM leave_records
-      WHERE staff_id=? AND status NOT IN ('cancelled','rejected','draft')
-        AND start_date <= ? AND end_date >= ? LIMIT 1
-    `).get(String(sid), end, start);
-    if (dup) {
+    //
+    // ⚠ 2026-11-30 事务化：查重(874) → 查余额(894) → 插入(913) 三步原来各自独立，
+    // 中间能插进别人的请求。集中申报时（每周一开窗，二十几人同时报）真实风险：
+    //   A 和 B 同时申报，都查到「无重复」，都 INSERT → 同一人两条重叠记录
+    //   余额检查同理，两个人同时报最后 1 天 → 扣成 -1 天
+    // 所以这三步必须包在同一个事务里，靠 SQLite 的写锁串行化。
+    // 注意 better-sqlite3 的 transaction 是同步的，里面不能有 await。
+    const me = db.prepare('SELECT real_name, name FROM staff WHERE id=?').get(String(sid));
+    const who = me ? (me.real_name || me.name) : null;
+
+    let dupInfo = null;
+    let quotaErr = null;
+    let info = null;
+
+    db.transaction(() => {
+      // ① 查重（事务内重新查，不信事务外的结果）
+      const dup = db.prepare(`
+        SELECT id, start_date, end_date, status, days FROM leave_records
+        WHERE staff_id=? AND status NOT IN ('cancelled','rejected','draft')
+          AND start_date <= ? AND end_date >= ? LIMIT 1
+      `).get(String(sid), end, start);
+      if (dup) { dupInfo = dup; return; }
+
+      // ② 余额校验（仅年休）—— 必须在插入之前、同一事务内
+      if (lt === '年休') {
+        const q = db.prepare('SELECT annual_total FROM leave_quota WHERE staff_id=? AND year=?').get(String(sid), year);
+        const used = db.prepare(`
+          SELECT COALESCE(SUM(days),0) AS s FROM leave_records
+          WHERE staff_id=? AND leave_type='年休' AND quota_year=?
+            AND status NOT IN ('cancelled','rejected','draft')
+        `).get(String(sid), year);
+        const total = q ? q.annual_total : 0;
+        const left = total - used.s;
+        if (calc.days > left) {
+          quotaErr = { left, days: calc.days };
+          return;
+        }
+      }
+
+      // ③ 插入
+      info = db.prepare(`
+        INSERT INTO leave_records
+          (staff_id, leave_type, start_date, end_date, days, status, quota_year, source, created_by, updated_at)
+        VALUES (?,?,?,?,?,'submitted',?,'app',?,datetime('now','localtime'))
+      `).run(String(sid), lt, start, end, calc.days, year, who);
+    })();
+
+    // 事务外统一处理失败分支（不能在事务里 return res，那样事务不会回滚）
+    if (dupInfo) {
       const STATUS_TXT = {
         submitted: '待审批', locked: '已批准', reported: '已报车场组',
         released: '已放行', verified: '已销假', cancel_pending: '撤销待批',
       };
-      const st = STATUS_TXT[dup.status] || dup.status;
+      const st = STATUS_TXT[dupInfo.status] || dupInfo.status;
       const md2 = (ds) => `${parseInt(ds.slice(5, 7))}月${parseInt(ds.slice(8))}日`;
       return res.status(400).json({
-        error: `你已有一条休假记录（${md2(dup.start_date)}-${md2(dup.end_date)}，${st}，${dup.days}天），`
+        error: `你已有一条休假记录（${md2(dupInfo.start_date)}-${md2(dupInfo.end_date)}，${st}，${dupInfo.days}天），`
              + `与本次申报重叠。如需修改请先撤销那条，或直接找班组长调整。`,
-        duplicate: { id: dup.id, start: dup.start_date, end: dup.end_date, status: dup.status },
+        duplicate: { id: dupInfo.id, start: dupInfo.start_date, end: dupInfo.end_date, status: dupInfo.status },
+      });
+    }
+    if (quotaErr) {
+      return res.status(400).json({
+        error: `余额不够：这次要扣 ${quotaErr.days} 天，只剩 ${Math.round(quotaErr.left * 10) / 10} 天`,
       });
     }
 
-    // 余额校验（仅年休）
-    if (lt === '年休') {
-      const q = db.prepare('SELECT annual_total FROM leave_quota WHERE staff_id=? AND year=?').get(String(sid), year);
-      const used = db.prepare(`
-        SELECT COALESCE(SUM(days),0) AS s FROM leave_records
-        WHERE staff_id=? AND leave_type='年休' AND quota_year=?
-          AND status NOT IN ('cancelled','rejected','draft')
-      `).get(String(sid), year);
-      const total = q ? q.annual_total : 0;
-      const left = total - used.s;
-      if (calc.days > left) {
-        return res.status(400).json({
-          error: `余额不够：这次要扣 ${calc.days} 天，只剩 ${Math.round(left * 10) / 10} 天`,
-        });
-      }
+    // 兜底：正常情况下走到这说明插入成功了（重复/余额不足已在上方 return）。
+    // 但万一 leave_records 有触发器或约束让插入静默失败，这里要明确报错，
+    // 而不是让 info.lastInsertRowid 抛 TypeError。
+    if (!info || !info.changes) {
+      return res.status(500).json({ error: '申报未保存成功，请重试；多次失败请联系班组长' });
     }
-
-    const me = db.prepare('SELECT real_name, name FROM staff WHERE id=?').get(String(sid));
-    const who = me ? (me.real_name || me.name) : null;
-
-    const info = db.prepare(`
-      INSERT INTO leave_records
-        (staff_id, leave_type, start_date, end_date, days, status, quota_year, source, created_by, updated_at)
-      VALUES (?,?,?,?,?,'submitted',?,'app',?,datetime('now','localtime'))
-    `).run(String(sid), lt, start, end, calc.days, year, who);
 
     // ── 通知「四组办事情」群（老韩 2026-11-25：有人提交申报就在这群提醒）──
     // 不 await，推送失败不能影响提交本身
