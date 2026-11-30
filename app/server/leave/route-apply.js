@@ -10,11 +10,10 @@ const router = express.Router();
 const { db } = require('../db');
 const { serverError } = require('../errors');
 const { adminAuth } = require('../middleware');
-const { calcDeductFromShifts } = require('../leaveDays');
 const { sendGroupPush, sendToChannel } = require('../push');
 const {
   YEAR, cstToday, cstNow, addDaysStr, mondayOf, isoWeekKey, reqStaffId, buildQuota, writeAdminLog,
-  APPLY_DEADLINE_HOUR, getApplyWindow, notifyLeaveOps, AT_TEXT, AT_OPTS,
+  APPLY_DEADLINE_HOUR, getApplyWindow, notifyLeaveOps, AT_TEXT, AT_OPTS, calcLeaveDays,
 } = require('./common');
 
 
@@ -621,16 +620,8 @@ function descConflict(c) {
 //   · 界面填日历（选起止日期），系统按班次自动算扣几天
 // 扣减口径（老韩原话）：白=1、夜=1、夜早连上=1.5、白夜=2、正休=0
 
-// 按起止日期 + 班次表，算出这段休假实际扣几天年休
-function calcLeaveDays(startDate, endDate, leaveType) {
-  const rows = db.prepare(`
-    SELECT date, shift FROM shift_calendar
-    WHERE date >= ? AND date <= ? ORDER BY date
-  `).all(startDate, endDate);
-
-  // 折算算法本体在 server/leaveDays.js（纯函数，有单测 npm test）。
-  // 这里只负责取班次。改折算规则去那边改，别在这个文件里另写一份。
-  return calcDeductFromShifts(rows);
-}
+// calcLeaveDays 已统一在 common.js 实现（buildAttendanceLine 也要用它）。
+// 以前这里单独一份、且 common.js 拿不到 → 周报批接口 ReferenceError。
+// 折算算法本体在 server/leaveDays.js（纯函数，有单测 npm test）。
 
 module.exports = router;

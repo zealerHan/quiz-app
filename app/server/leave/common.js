@@ -17,6 +17,8 @@
 // 日志：writeAdminLog
 
 const { db } = require('../db');
+const { calcDeductFromShifts } = require('../leaveDays');
+const { sendToChannel } = require('../push');
 
 const YEAR = new Date().getFullYear();
 
@@ -551,6 +553,19 @@ const DEFAULT_QUOTA = 1;
 //   · 「实际M天」= 扣假天数：
 //       - 年休 → 按班次折算（夜早 1.5、白夜 2、正休 0…）
 //       - 其它假别 → 取库里登记的 days（陪产假 23 天只扣 15 天等）
+
+// 按起止日期 + 班次表，算这段休假实际扣几天
+// ⚠️ 必须定义在 common.js 里：buildAttendanceLine 要用它，而 route-apply.js 也 require 本文件，
+// 若反过来从 route-apply 取会形成循环依赖（2026-11-30 实际踩过：周报批接口报
+// "calcLeaveDays is not defined" → 500 → 前端把错误对象当数据渲染 → React error #31）。
+function calcLeaveDays(startDate, endDate, leaveType) {
+  const rows = db.prepare(`
+    SELECT date, shift FROM shift_calendar
+    WHERE date >= ? AND date <= ? ORDER BY date
+  `).all(startDate, endDate);
+  return calcDeductFromShifts(rows);
+}
+
 function buildAttendanceLine(staffId, realName, leaveType, startDate, endDate, recordedDays) {
   // 工号带 Y 前缀（库里存的是纯数字）
   const sid = String(staffId).trim();
@@ -632,5 +647,5 @@ module.exports = {
   APPLY_DEADLINE_HOUR, getApplyWindow,
   OPS_AT_MOBILES, AT_TEXT, AT_OPTS, notifyLeaveOps,
   DAILY_QUOTA, computeLeavePending,
-  DEFAULT_QUOTA, buildAttendanceLine,
+  DEFAULT_QUOTA, buildAttendanceLine, calcLeaveDays,
 };
