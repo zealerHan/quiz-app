@@ -262,31 +262,42 @@ function getTrainingPlanForDate(dateStr) {
 // 两套状态必须分清，别再混：
 //   · 现场签到确认 = training_attendance.checked_in / instructor_confirmed（到没到现场）
 //   · 培训效果确认 = training_evaluations（这场的项点学没学会）→ 只认这张表算完成度
-// 教员默认完成规则：本场有效教员（instructor_id_override 优先，否则小组默认教员）
-//   给当场「至少1个人」点过效果确认 → 认定教员本人也完成了本场培训。
-// 为什么加「至少1人」条件：防止教员请假没到场、别人代管小组时也白送他完成。
-// 返回 Map<staffId, 确认来源说明>
-function getPlanInstructorCompleted(plan, fullPlan, evalRows) {
+//
+// 完成度只认「记录」，不靠统计端折算（老韩 2026-11-30 收紧口径）：
+//   某人在某场算完成 ⇔ 该场 training_evaluations 里有他本人的一条效果确认记录。
+//   没有记录就是没完成——哪怕他是本场教员。
+//
+// 谁能做出这条记录：必须是**当日培训名单内的人**（普通乘务员或教员都行）。
+//   所以「教员默认完成」的前提是：他给当场名单内至少 1 个人点了确认（= 他到岗并主持了），
+//   由系统据此给他落一条 source='auto_instructor' 记录；记录一旦落下，就算完成。
+//   统计端不再额外折算——否则会出现「名单里没人点评他、他却显示已完成」的口径矛盾。
+
+// 本场有效教员 id（override 优先，否则小组默认教员）
+function getPlanInstructorId(plan, fullPlan) {
+  const id = fullPlan?.group?.instructor_id || plan?.instructor_id_override;
+  return id ? String(id) : null;
+}
+
+// 按记录口径统计某场次：返回 Map<staffId, 说明>，只含「有本人记录」的人
+function getPlanEvaluatedStaff(plan, fullPlan, evalRows) {
   const out = new Map();
-  const instructorId = fullPlan?.group?.instructor_id || plan.instructor_id_override;
-  if (!instructorId) return out;
-  const iid = String(instructorId);
-  const self = (evalRows || []).find(e => String(e.staff_id) === iid);
-  // 已经有一条「系统认定」记录 → 照样认定完成（记录本身就是认定结果，只是统计端不再重复折一次）
-  if (self && self.source === 'auto_instructor') {
-    out.set(iid, '教员本人（系统认定）');
-    return out;
+  for (const e of (evalRows || [])) {
+    out.set(String(e.staff_id), e.source === 'auto_instructor' ? '教员本人（系统认定）' : '效果确认');
   }
-  const others = (evalRows || []).filter(e => String(e.staff_id) !== iid);
-  if (others.length === 0) return out;          // 没给任何人点过 → 不认定
-  out.set(iid, `教员本人（当场已点评${others.length}人）`);
   return out;
 }
 
-// 某场次的应到人员（已应用换人/延后 override、排除车峰）
-// 教员身份由班组长授权：教员日常协助本组完成培训项点，授课即等于完成了当日培训。
-// 所以「本场有效教员」一定算作本场应到人员——哪怕他不在小组登记表里
-// （张勋/谢安达/韩思成/余建东这 4 位就一直没登记进组，导致完成度统计漏算他们）。
+// 遗留：保留函数签名供旧调用方使用，语义改为「只认记录」
+function getPlanInstructorCompleted(plan, fullPlan, evalRows) {
+  const iid = getPlanInstructorId(plan, fullPlan);
+  if (!iid) return new Map();
+  const self = (evalRows || []).find(e => String(e.staff_id) === iid);
+  return self ? new Map([[iid, '教员本人（系统认定）']]) : new Map();
+}
+
+// 某场次的应到人员（培训名单）：已应用换人/延后 override、排除车峰。
+// ⚠️ 不把教员并入：「当日培训人员名单」指来上课的组员；教员靠自己那条记录体现完成。
+// 以前把教员并进来，会让每场应到 +1、永远差 1 人未确认。单场统计按「有记录的人」算，不需要他来凑数。
 function getPlanParticipants(plan, fullPlan) {
   const fixedIds = new Set((fullPlan?.fixedStaff || []).map(f => String(f.staff_id)));
   let list;
@@ -296,9 +307,6 @@ function getPlanParticipants(plan, fullPlan) {
   } else {
     const members = (fullPlan?.group?.members || []).filter(m => !fixedIds.has(String(m.id)));
     list = [...members.map(m => String(m.id)), ...fixedIds];
-    // 本场有效教员（override 优先）并入应到名单
-    const insId = fullPlan?.group?.instructor_id || plan.instructor_id_override;
-    if (insId) list.push(String(insId));
   }
   return [...new Set(list)];
 }
@@ -335,4 +343,4 @@ function getWorkdayCalendar(year) {
   return rows.map(r => ({ ...r, weekday: new Date(r.date + 'T00:00:00').getDay() }));
 }
 
-module.exports = { getShiftInfo, ensureCurrentCycle, getSetting, getCurrentCycle, calcPoints, detectQuestionType, TYPE_LABEL, backfillQuestionTypes, getTrainingPlanForDate, getLeaderRotation, isWorkday, getWorkdayCalendar, getPlanInstructorCompleted, getPlanParticipants, getMonthRequiredStaff };
+module.exports = { getShiftInfo, ensureCurrentCycle, getSetting, getCurrentCycle, calcPoints, detectQuestionType, TYPE_LABEL, backfillQuestionTypes, getTrainingPlanForDate, getLeaderRotation, isWorkday, getWorkdayCalendar, getPlanInstructorId, getPlanEvaluatedStaff, getPlanInstructorCompleted, getPlanParticipants, getMonthRequiredStaff };

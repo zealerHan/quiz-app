@@ -4,7 +4,7 @@ const fs = require('fs');
 const multer = require('multer');
 const { db, PHOTO_DIR } = require('../db');
 const { adminAuth, workshopEditAuth, logAdmin } = require('../middleware');
-const { getTrainingPlanForDate, getSetting, getLeaderRotation, isWorkday, getWorkdayCalendar, getPlanInstructorCompleted, getPlanParticipants, getMonthRequiredStaff } = require('../helpers');
+const { getTrainingPlanForDate, getSetting, getLeaderRotation, isWorkday, getWorkdayCalendar, getPlanInstructorId, getPlanParticipants, getMonthRequiredStaff } = require('../helpers');
 const { fmtDate, sendGroupPush, getPlanMemberNames, queueMemberNotice, flushMemberNotice } = require('../push');
 const { serverError } = require('../errors');
 
@@ -910,22 +910,40 @@ router.get('/api/workshop/member-month-items', (req, res) => {
   });
 });
 
-// 保存/更新点评
+// 保存/更新点评（培训效果确认）
+// 两条硬约束（老韩 2026-11-30 定）：
+//   ① 被确认人必须在**当日培训名单**内——普通乘务员还是教员都行，但名单外的人不能造记录；
+//   ② 做出确认的人（x-instructor-id）也必须在**当日培训名单内**——只有到场的人才有资格点评，
+//      防止谁拿到链接都能远程给人打卡式确认。
 router.put('/api/workshop/training-plan/:planId/evaluations/:staffId', workshopEditAuth, (req, res) => {
   const planId = parseInt(req.params.planId);
-  const staffId = req.params.staffId;
+  const staffId = String(req.params.staffId);
   const { staff_name, comment } = req.body;
   const evaluatedBy = req.headers['x-instructor-id'] || 'admin';
+  const plan = db.prepare('SELECT * FROM monthly_training_plans WHERE id=?').get(planId);
+  if (!plan) return res.status(404).json({ error: '培训场次不存在' });
+  const full = getTrainingPlanForDate(plan.shift_date);
+  const roster = new Set(getPlanParticipants(plan, full).map(String));
+  const insId = getPlanInstructorId(plan, full);
+  if (insId) roster.add(insId);            // 教员本人也是当日到场人员
+  // ① 被确认人须在名单内
+  if (!roster.has(staffId)) {
+    return res.status(400).json({ error: '该人员不在本次培训名单内，无法确认' });
+  }
+  // ② 操作人须在名单内（班组长管理员走 workshopEditAuth 放行，其 evaluated_by 记 admin）
+  const isAdmin = req.headers['x-admin-password'] || !req.headers['x-instructor-id'];
+  if (!isAdmin && !roster.has(String(evaluatedBy))) {
+    return res.status(403).json({ error: '只有当日培训名单内的人员才能进行效果确认' });
+  }
   db.prepare(`INSERT INTO training_evaluations (plan_id,staff_id,staff_name,comment,evaluated_by,evaluated_at,source)
     VALUES (?,?,?,?,?,datetime('now','localtime'),'manual')
     ON CONFLICT(plan_id,staff_id) DO UPDATE SET comment=excluded.comment,evaluated_by=excluded.evaluated_by,evaluated_at=excluded.evaluated_at,source='manual'`)
     .run(planId, staffId, staff_name || staffId, comment || '', evaluatedBy);
   res.json({ ok: true });
-  // 教员给他人点了效果确认 → 若本月还没给教员本人落过记录，补一条（source=auto_instructor）
+  // 教员给名单内的人点了效果确认 → 若本月还没给他落过记录，补一条（source=auto_instructor）
   ensureInstructorSelfRecord(planId).catch(() => {});
   // 异步检查本月培训是否全员完成
-  const plan = db.prepare('SELECT year_month FROM monthly_training_plans WHERE id=?').get(planId);
-  if (plan?.year_month) checkAndNotifyMonthComplete(plan.year_month).catch(() => {});
+  if (plan.year_month) checkAndNotifyMonthComplete(plan.year_month).catch(() => {});
 });
 
 // 教员本人默认完成：给至少1个人点过效果确认 → 给教员本人落一条记录
@@ -939,13 +957,17 @@ async function ensureInstructorSelfRecord(planId) {
   const plan = db.prepare('SELECT * FROM monthly_training_plans WHERE id=?').get(planId);
   if (!plan || plan.plan_type === '轮空' || plan.plan_type === '中旬会') return;
   const full = getTrainingPlanForDate(plan.shift_date);
-  const instructorId = full?.group?.instructor_id || plan.instructor_id_override;
-  if (!instructorId) return;
-  const iid = String(instructorId);
+  const iid = getPlanInstructorId(plan, full);
+  if (!iid) return;
   const evals = db.prepare('SELECT staff_id, staff_name, source FROM training_evaluations WHERE plan_id=?').all(planId);
   if (evals.some(e => String(e.staff_id) === iid)) return;   // 本场已有他本人的记录
-  if (evals.filter(e => String(e.staff_id) !== iid).length === 0) return; // 他没确认任何人 → 视为没到场
-  // 本月是否已有该教员的记录（人工或自动）——有就不再重复落
+  // 门槛①：他必须给「当日培训名单内」的人点过确认。
+  // 名单 = 该场参训人员（已应用换人/延后 override、排除车峰）。
+  // 只在名单外的杂号上乱点不算到岗，这样才符合「以教员点评和当日培训人员为准」。
+  const participants = new Set(getPlanParticipants(plan, full).map(String));
+  const confirmedInRoster = evals.filter(e => String(e.staff_id) !== iid && participants.has(String(e.staff_id)));
+  if (confirmedInRoster.length === 0) return;  // 没给名单内任何人点过 → 视为没到场
+  // 门槛②：每人每月只落一条，后续场次不重复写库
   const monthHas = db.prepare(`
     SELECT 1 FROM training_evaluations e
     JOIN monthly_training_plans p ON p.id = e.plan_id
@@ -957,7 +979,8 @@ async function ensureInstructorSelfRecord(planId) {
   db.prepare(`INSERT INTO training_evaluations (plan_id,staff_id,staff_name,comment,evaluated_by,evaluated_at,source)
     VALUES (?,?,?,?,'system',datetime('now','localtime'),'auto_instructor')
     ON CONFLICT(plan_id,staff_id) DO NOTHING`)
-    .run(planId, iid, st?.real_name || st?.name || iid, `教员本人：本月首次授课（${plan.shift_date} 已为组员完成培训效果确认）`);
+    .run(planId, iid, st?.real_name || st?.name || iid,
+      `教员本人：本月首次授课（${plan.shift_date} 已为当日名单内 ${confirmedInRoster.length} 人完成培训效果确认）`);
 }
 
 // 检查本月全员培训完成并推送（每月只推一次）
@@ -981,18 +1004,12 @@ async function checkAndNotifyMonthComplete(month) {
     if (completedItems.length === 0) continue;
     const full = getTrainingPlanForDate(p.shift_date);
     if (!full) continue;
-    const participants = getPlanParticipants(p, full);
+    // 只认记录：有本人那条效果确认记录才算完成本场项点
     const evals = db.prepare('SELECT staff_id, source FROM training_evaluations WHERE plan_id=?').all(p.id);
-    const evalSet = new Set(evals.map(e=>String(e.staff_id)));
-    for (const sid of participants) {
-      if (!evalSet.has(sid)) continue;
+    for (const e of evals) {
+      const sid = String(e.staff_id);
       if (!personDone[sid]) personDone[sid] = new Set();
       for (const item of completedItems) personDone[sid].add(item);
-    }
-    // 教员本人默认完成（当场给至少1人点过效果确认）
-    for (const [iid] of getPlanInstructorCompleted(p, full, evals)) {
-      if (!personDone[iid]) personDone[iid] = new Set();
-      for (const item of completedItems) personDone[iid].add(item);
     }
   }
 

@@ -2,7 +2,7 @@ const express = require('express');
 const { db } = require('../db');
 const { adminAuth, logAdmin } = require('../middleware');
 const { describeUA, clientIp } = require('../loginDevices');
-const { getSetting, getCurrentCycle, calcPoints, detectQuestionType, TYPE_LABEL, backfillQuestionTypes, getTrainingPlanForDate, getShiftInfo, getPlanInstructorCompleted, getPlanParticipants, getMonthRequiredStaff } = require('../helpers');
+const { getSetting, getCurrentCycle, calcPoints, detectQuestionType, TYPE_LABEL, backfillQuestionTypes, getTrainingPlanForDate, getShiftInfo, getMonthRequiredStaff } = require('../helpers');
 
 const router = express.Router();
 
@@ -1166,26 +1166,16 @@ router.get('/api/admin/month-member-completion', adminAuth, (req, res) => {
     const full = getTrainingPlanForDate(plan.shift_date);
     if (!full) continue;
 
-    const allParticipants = getPlanParticipants(plan, full);
+    // 只认记录：该场 training_evaluations 里有本人的一条效果确认，才算完成本场项点。
+    // 谁来做这条记录不限身份（普通乘务员或教员），但必须落在当日培训名单内的人身上。
     const evals = db.prepare('SELECT staff_id, comment, source FROM training_evaluations WHERE plan_id=?').all(plan.id);
-    const evalMap = new Map(evals.map(e => [String(e.staff_id), e.comment || '']));
-    for (const sid of allParticipants) {
-      if (evalMap.has(sid)) {
-        if (!personDone[sid]) personDone[sid] = new Map();
-        for (const item of completedItems) {
-          // 同一项点出现多次时保留最早的场次
-          if (!personDone[sid].has(item)) {
-            personDone[sid].set(item, { item, shift_date: plan.shift_date, comment: evalMap.get(sid) });
-          }
-        }
-      }
-    }
-    // 教员本人默认完成：当场给至少1人点过效果确认 → 视为他本人也完成了本场项点
-    for (const [iid, why] of getPlanInstructorCompleted(plan, full, evals)) {
-      if (!personDone[iid]) personDone[iid] = new Map();
+    const evalMap = new Map(evals.map(e => [String(e.staff_id), e]));
+    for (const [sid, e] of evalMap) {
+      if (!personDone[sid]) personDone[sid] = new Map();
       for (const item of completedItems) {
-        if (!personDone[iid].has(item)) {
-          personDone[iid].set(item, { item, shift_date: plan.shift_date, comment: why });
+        // 同一项点出现多次时保留最早的场次
+        if (!personDone[sid].has(item)) {
+          personDone[sid].set(item, { item, shift_date: plan.shift_date, comment: e.comment || '' });
         }
       }
     }

@@ -1,5 +1,5 @@
 const { db } = require('./db');
-const { getSetting, getCurrentCycle, calcPoints, getTrainingPlanForDate, getPlanInstructorCompleted, getPlanParticipants, getMonthRequiredStaff } = require('./helpers');
+const { getSetting, getCurrentCycle, calcPoints, getTrainingPlanForDate, getMonthRequiredStaff } = require('./helpers');
 const { sendGroupPush, fmtDate } = require('./push');
 
 // ─── 早班定时推送：12:30 和 16:30 推送教员确认情况 ────────────────────────────
@@ -212,18 +212,12 @@ async function checkMonthEndIncomplete(todayStr) {
     if (completedItems.length === 0) continue;
     const full = getTrainingPlanForDate(p.shift_date);
     if (!full) continue;
-    const participants = getPlanParticipants(p, full);
+    // 只认记录：有本人那条效果确认记录才算完成本场项点
     const evals = db.prepare('SELECT staff_id, source FROM training_evaluations WHERE plan_id=?').all(p.id);
-    const evalSet = new Set(evals.map(e=>String(e.staff_id)));
-    for (const sid of participants) {
-      if (!evalSet.has(sid)) continue;
+    for (const e of evals) {
+      const sid = String(e.staff_id);
       if (!personDone[sid]) personDone[sid] = new Set();
       for (const item of completedItems) personDone[sid].add(item);
-    }
-    // 教员本人默认完成（当场给至少1人点过效果确认）
-    for (const [iid] of getPlanInstructorCompleted(p, full, evals)) {
-      if (!personDone[iid]) personDone[iid] = new Set();
-      for (const item of completedItems) personDone[iid].add(item);
     }
   }
 
