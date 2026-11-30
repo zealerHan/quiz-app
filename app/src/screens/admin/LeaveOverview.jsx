@@ -149,6 +149,7 @@ function FitTypes({ list }) {
 
     measure();
     let ro = null;
+    let t1 = null, t2 = null;
     const id = requestAnimationFrame(() => {
       measure();
       const row = probeRef.current?.parentElement?.parentElement;
@@ -159,8 +160,14 @@ function FitTypes({ list }) {
       }
       window.addEventListener('resize', measure);
     });
+    // 布局稳定后再补测两次：首帧字体未加载完/容器高度未定时量出的宽度会偏小，
+    // 之后容器宽度不再变化（overflow:hidden 不引起 resize），
+    // ResizeObserver 不会再触发，所以必须自己补测（2026-11-30 实测）。
+    t1 = setTimeout(measure, 120);
+    t2 = setTimeout(measure, 600);
     return () => {
       cancelAnimationFrame(id);
+      clearTimeout(t1); clearTimeout(t2);
       if (ro) ro.disconnect();
       window.removeEventListener('resize', measure);
     };
