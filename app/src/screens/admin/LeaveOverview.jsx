@@ -264,6 +264,32 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
       </div>
     );
   }
+  // BISECT-4：原版第一层容器 + 原版 header + 原版额度行（带 var 样式），不含表单
+  if (bisect === "4") {
+    return (
+      <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.68)", display: "flex", alignItems: "flex-end", justifyContent: "center", zIndex: 100 }}>
+        <div style={{ width: "100%", maxWidth: 460, background: "var(--card)", border: "1px solid var(--border)", borderRadius: "16px 16px 0 0", padding: "15px 15px 26px", maxHeight: "84vh", overflowY: "auto" }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: "var(--text)" }}>{safe(person.name)}</div>
+          {!loading && lines.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+              {lines.map((l) => {
+                const over = l.total > 0 && l.used > l.total;
+                return (
+                  <span key={l.name} style={{
+                    fontSize: 11, padding: "3px 9px", borderRadius: 6,
+                    background: "var(--p-navy-16-a60)",
+                    border: `1px solid ${over ? "rgba(232,114,60,0.5)" : "var(--border)"}`,
+                    color: over ? "#e8723c" : "var(--text)",
+                  }}>{safe(l.name)} {safe(typeText(l))}</span>
+                );
+              })}
+            </div>
+          )}
+          BISECT-4 styled OK
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div onClick={onClose} style={{
