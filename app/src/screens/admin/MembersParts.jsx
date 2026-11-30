@@ -465,42 +465,6 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
 
   return (
     <div>
-      {/* 班组长固定行 —— 与下面网格同一套排版：编号居中 / 姓名居中 / 标签居中，
-          字号与网格一致，避免上面一行显得比下面大一号（2026-11-30 统一） */}
-      {(()=>{
-        const leaders=members.filter(m=>!!m.is_leader)
-          .sort((a,b)=>(a.rotation_order??999)-(b.rotation_order??999) || String(a.id).localeCompare(String(b.id)));
-        if(!leaders.length) return null;
-        return (
-          <div style={{display:'flex',alignItems:'stretch',gap:6,padding:'8px 12px 6px',flexWrap:'wrap'}}>
-            <span style={{fontSize:11,color:'var(--muted)',flexShrink:0,alignSelf:'center',marginRight:2}}>班组长</span>
-            {leaders.map(m=>(
-              <div key={m.id} onClick={()=>openEdit(m)}
-                title={`${m.real_name||m.id}${m.phone_tail?' · 尾号'+m.phone_tail:''}`}
-                style={{
-                  display:'flex',flexDirection:'column',alignItems:'center',gap:2,
-                  padding:'4px 10px 5px', minWidth:64, cursor:'pointer',
-                  background: m.on_leave ? 'var(--p-blue-65-a08)' : 'var(--p-amber-50-a08)',
-                  border:`1px solid ${m.on_leave?'var(--p-blue-65-a40)':'var(--p-amber-50-a38)'}`,
-                  borderRadius:6, opacity:m.on_leave?0.75:1,
-                }}>
-                <div style={{fontSize:10,lineHeight:1.2,color:'var(--p-slate-45)',fontVariantNumeric:'tabular-nums'}}>
-                  {m.roster_seq ?? '—'}
-                </div>
-                <div style={{fontSize:12,fontWeight:700,lineHeight:1.25,textAlign:'center',whiteSpace:'nowrap',
-                  color:m.on_leave?'var(--muted)':'var(--p-amber-56)'}}>{m.real_name||'（未设）'}</div>
-                <span style={{
-                  fontSize:10.5,lineHeight:1.5,padding:'1px 5px',borderRadius:4,
-                  color:m.on_leave?'var(--muted)':'var(--p-amber-43)',
-                  border:`1px solid ${m.on_leave?'var(--p-blue-65-a40)':'var(--p-amber-50-a38)'}`,
-                  whiteSpace:'nowrap',
-                }}>{m.on_leave?'休假中':'组长'}</span>
-              </div>
-            ))}
-            <button onClick={openRotation} style={{fontSize:11,padding:'4px 9px',borderRadius:6,border:'1px solid var(--p-amber-50-a40)',background:'var(--p-amber-50-a08)',color:'var(--p-amber-56)',cursor:'pointer',flexShrink:0,alignSelf:'center'}}>⚙ 轮训</button>
-          </div>
-        );
-      })()}
       {/* 车峰进出平衡提示条 */}
       {cpBal && (() => {
         const unbalanced = (cpBal.unbalancedDays || []).length > 0;
@@ -612,11 +576,11 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
           if (m.is_instructor) tags.push({label:'教员', color:'var(--blue)'});
           if (m.is_tester) tags.push({label:'测', color:'var(--p-purple-65)'});
           if (m.is_exempt && !m.is_leader) tags.push({label:'免答', color:'var(--muted)'});
-          if (m.is_cp) {
-            const cn = m.group_name ? (m.group_name.match(/[一二三四五六七八九十\d]+/)||[''])[0] : '';
-            tags.push(cn
-              ? {label:`峰·${cn}组`, color:'var(--p-amber-47)'}
-              : {label:'峰·未归组', color:'var(--red)'});
+          // 车峰不再打「峰·X组」标签 —— 它已经在独立的「车峰」框里了，
+          // 再打一遍纯属重复。只有在几个小组间串用、组名能区分时才保留组号。
+          if (m.is_cp && m.group_name) {
+            const cn = (m.group_name.match(/[一二三四五六七八九十\d]+/)||[''])[0];
+            if (cn) tags.push({label:`${cn}组`, color:'var(--p-amber-47)'});
           }
 
           return (
@@ -652,21 +616,59 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
           );
         };
 
-        const cells = [];
-        for (let i = 1; i <= maxSeq; i++) cells.push(renderCard(i, bySeq[i]));
-        // 无编号人员追加在末尾
-        for (const m of noSeq) cells.push(renderCard('—', m));
+        // ── 分成两个框 ──────────────────────────────────────────────
+        // 在编框：按编号 1..maxSeq 站位，空号也占一格标「空缺」
+        // 车峰框：不占编号位，按编号排序跟在后面
+        // 某人改了身份，重载后自动从一个框消失、出现在另一个框（老韩 2026-11-30 要求）
+        const activeCells = [];
+        for (let i = 1; i <= maxSeq; i++) {
+          const m = bySeq[i];
+          if (m && m.is_cp) continue;   // 车峰不占在编的编号格
+          activeCells.push(m ? renderCard(i, m) : renderCard(i, null));
+        }
+        const cpMembers = members.filter(m=>!!m.is_cp)
+          .sort((a,b)=>(a.roster_seq??999)-(b.roster_seq??999));
+        const cpCells = cpMembers.map(m=>renderCard(m.roster_seq ?? '—', m));
+        const activeCount = members.filter(m=>!m.is_cp).length;
+
+        const gridStyle = {
+          display:'grid',
+          // minmax(0,1fr) 而不是 1fr：1fr 会被内容撑开，标签多的格子变宽、少的变窄，
+          // 看上去一格大一格小。minmax(0,..) 强制等宽（2026-11-30 实测）
+          gridTemplateColumns:'repeat(4,minmax(0,1fr))',
+          gap:'5px 6px',
+        };
+        const Box = ({title, count, color, children, extra}) => (
+          <div style={{
+            margin:'0 12px 10px', padding:'7px 7px 8px', borderRadius:8,
+            border:`1px solid ${color}`, background:'var(--p-navy-10-a40)',
+          }}>
+            <div style={{
+              display:'flex', alignItems:'center', gap:6, marginBottom:6, padding:'0 2px',
+            }}>
+              <span style={{fontSize:11,fontWeight:600,color}}>{title}</span>
+              <span style={{fontSize:11,color:'var(--muted)'}}>{count} 人</span>
+              {extra && <span style={{marginLeft:'auto', display:'flex', gap:5}}>{extra}</span>}
+            </div>
+            {children}
+          </div>
+        );
 
         return (
-          <div style={{
-            display:'grid',
-            // minmax(0,1fr) 而不是 1fr：1fr 会被内容撑开，标签多的格子变宽、少的变窄，
-            // 看上去一格大一格小。minmax(0,..) 强制等宽（2026-11-30 实测）
-            gridTemplateColumns:'repeat(4,minmax(0,1fr))',
-            gap:'5px 6px', marginBottom:10,
-          }}>
-            {cells}
-          </div>
+          <>
+            <Box title="在编" count={activeCount} color="var(--p-blue-60)"
+              extra={<button onClick={openRotation} style={{fontSize:11,padding:'3px 9px',borderRadius:6,border:'1px solid var(--p-amber-50-a40)',background:'var(--p-amber-50-a08)',color:'var(--p-amber-56)',cursor:'pointer'}}>⚙ 轮训</button>}>
+              <div style={gridStyle}>{activeCells}</div>
+            </Box>
+            {cpMembers.length > 0 && (
+              <Box title="车峰" count={cpMembers.length} color="var(--p-amber-47)">
+                <div style={gridStyle}>{cpCells}</div>
+                <div style={{fontSize:10.5,color:'var(--muted)',marginTop:6,padding:'0 2px',lineHeight:1.6}}>
+                  临时调整跑车方式，保留组籍、不参与培训名单；回班组后自动回到上面的「在编」框。
+                </div>
+              </Box>
+            )}
+          </>
         );
       })()}
       {/* 班组长轮训弹窗 */}
