@@ -137,7 +137,9 @@ function FitTypes({ list }) {
       const need = probe.scrollWidth || 0;
       let othersW = 0;
       for (const c of row.children) {
-        if (c === wrap) continue;              // 跳过假别容器本身
+        if (c === wrap) continue;                       // 跳过假别容器本身
+        // 绝对定位的（进度条）不占布局，必须排除，否则会把可用宽度算成负数
+        if (getComputedStyle(c).position === 'absolute') continue;
         othersW += c.getBoundingClientRect().width;
       }
       // 行内 flex gap 6px：序号/姓名/假别/待批/合计之间
