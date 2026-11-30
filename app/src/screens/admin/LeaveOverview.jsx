@@ -212,6 +212,14 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
     outline: "none", boxSizing: "border-box",
   };
 
+  // 二分开关：?bisect=N 用来逐步排除弹窗内部的渲染段，定位完就删
+  const bisect = (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("bisect")) || "0";
+  if (bisect === "1") {
+    return <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.7)", zIndex: 100, padding: 20, color: "#fff" }}>
+      BISECT-1 纯容器 OK · {safe(person.name)}
+    </div>;
+  }
+
   return (
     <div onClick={onClose} style={{
       position: "fixed", inset: 0, background: "rgba(0,0,0,0.68)",
