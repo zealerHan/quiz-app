@@ -683,6 +683,13 @@ export default function LeaveOverview({ hdrs }) {
   const [detail, setDetail] = useState(null);
   const [sortBy, setSortBy] = useState("left");  // left=剩余从多到少 / used=已休从少到多
 
+  // 可查年份范围：服务器给的最早年份（没有就 2026）到明年。
+  // 不做边界的话能一直按到 2035 年，查出来全是空数据，容易误以为数据丢了。
+  const minYear = Math.min(...(data?.available_years?.length ? data.available_years : [2026]));
+  const maxYear = new Date().getFullYear() + 1;
+  const canPrev = year > minYear;
+  const canNext = year < maxYear;
+
   const load = () => {
     setLoading(true);
     apiJson(`/api/leave/overview?year=${year}`, { headers: hdrs() })
@@ -703,7 +710,6 @@ export default function LeaveOverview({ hdrs }) {
     : [...people].sort((a, b) => a.used - b.used);
   const sortedCp = [...cpPeople].sort((a, b) => (a.seq ?? 999) - (b.seq ?? 999));
 
-  const years = data?.available_years || [2026, 2027];
 
   return (
     <div style={{
@@ -715,32 +721,44 @@ export default function LeaveOverview({ hdrs }) {
         display: "flex", alignItems: "center", gap: 8, padding: "11px 13px", cursor: "pointer",
       }}>
         <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>全组休假总览</span>
+        {/* 折叠指示挪到标题右边，和最右侧的年份切换分开，避免两个箭头挨着看不懂 */}
+        <span style={{
+          fontSize: 10, color: "var(--muted)", opacity: 0.75,
+          transform: open ? "rotate(180deg)" : "none", transition: "transform .2s",
+        }}>▼</span>
         {!open && data && (
           <span style={{ fontSize: 10.5, color: "var(--muted)" }}>
             {data.headcount}人 · 剩 {fmt(sum.left)} / {fmt(sum.total)}天
           </span>
         )}
-        <span style={{
-          marginLeft: "auto", fontSize: 11, color: "var(--muted)",
-          transform: open ? "rotate(180deg)" : "none", transition: "transform .2s",
-        }}>▼</span>
+        {/* 年份切换（2026-11-30 老韩要求）：放到标签行最右侧，
+            样式与「月度任务」等板块的月份切换一致（‹ 2026 ›）。
+            点空白处是折叠/展开，所以这里要 stopPropagation 防止误触。 */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{ marginLeft: "auto", display: "flex", gap: 5, alignItems: "center" }}
+        >
+          <button onClick={() => canPrev && setYear(y => y - 1)} disabled={!canPrev} title="上一年" style={{
+            background: "none", border: "1px solid var(--border)",
+            color: canPrev ? "var(--muted)" : "var(--p-navy-22-a70)",
+            borderRadius: 5, padding: "1px 7px", fontSize: 12,
+            cursor: canPrev ? "pointer" : "default", lineHeight: 1.5,
+          }}>‹</button>
+          <span style={{
+            fontSize: 12, color: "var(--text)", minWidth: 38, textAlign: "center",
+            fontVariantNumeric: "tabular-nums",
+          }}>{year}</span>
+          <button onClick={() => canNext && setYear(y => y + 1)} disabled={!canNext} title="下一年" style={{
+            background: "none", border: "1px solid var(--border)",
+            color: canNext ? "var(--muted)" : "var(--p-navy-22-a70)",
+            borderRadius: 5, padding: "1px 7px", fontSize: 12,
+            cursor: canNext ? "pointer" : "default", lineHeight: 1.5,
+          }}>›</button>
+        </div>
       </div>
 
       {open && (
         <div style={{ padding: "0 13px 13px" }}>
-          {/* 年份切换 */}
-          <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
-            {years.map((y) => (
-              <button key={y} onClick={() => setYear(y)} style={{
-                flex: 1, padding: "6px 0", borderRadius: 8, fontSize: 12, cursor: "pointer",
-                fontWeight: year === y ? 700 : 400,
-                background: year === y ? "rgba(91,155,250,0.18)" : "transparent",
-                border: `1px solid ${year === y ? "rgba(91,155,250,0.55)" : "var(--border)"}`,
-                color: year === y ? "var(--blue)" : "var(--muted)",
-              }}>{y} 年</button>
-            ))}
-          </div>
-
           {loading && <div style={{ textAlign: "center", padding: "20px 0" }}>
             <div className="spinner" style={{ margin: "0 auto" }} />
           </div>}
