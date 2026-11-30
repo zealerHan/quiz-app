@@ -2,16 +2,15 @@ import { useState, useEffect, useRef } from "react";
 import { api, apiJson, Chip } from "../shared.jsx";
 import usePhotoAlbum, { compressImage } from "./workshop/usePhotoAlbum.js";
 import PhotoLightbox from "./workshop/PhotoLightbox.jsx";
+import useTrainPlan from "./workshop/useTrainPlan.js";
 
 // ─── WorkshopScreen ───────────────────────────────────────────────────────────
 function WorkshopScreen({ user, onBack }) {
   const now = new Date();
-  const defaultMonth = now.toISOString().slice(0, 7);
-  const todayStr = now.toISOString().slice(0, 10);
-  const [month, setMonth] = useState(defaultMonth);
-  const [plan, setPlan] = useState(null);
-  const [myStatus, setMyStatus] = useState([]);
-  const [loading, setLoading] = useState(true);
+  // 2026-11-29：原来用 toISOString() 取月份，那是 UTC ——
+  // 每月 1 号 00:00-08:00 会算成上个月。改用上海时区。
+  const todayStr = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
+
   // 权限：教员或管理员均可编辑
   const [adminPwd, setAdminPwd] = useState('');
   const [showAdminInput, setShowAdminInput] = useState(false);
@@ -69,6 +68,45 @@ function WorkshopScreen({ user, onBack }) {
 
   const isInstructor = !!(user?.isInstructor);
 
+  // 确保有权限才提交：管理员密码 或 教员身份
+  const ensurePwd = () => {
+    if (adminPwd || isInstructor) return true;
+    setShowAdminInput(true);
+    return false;
+  };
+
+  // 培训计划的数据层（month/plan/myStatus/loading + load/patchRow/...），
+  // 必须在 usePhotoAlbum 之前 —— 照片上传要按 plan 找对应日期
+  const planApi = useTrainPlan({ user, adminPwd, isInstructor, ensurePwd });
+  const {
+    month, plan, myStatus, loading,
+    load, shiftMonth: shiftMonthRaw, logNow, hdrs,
+    saveSettings: saveSettingsRaw, regenerate: regenerateRaw, patchRow: patchRowRaw,
+  } = planApi;
+
+  // 包装：patchRow 改完要让卡片闪一下（UI 效果留在主文件，不污染 hook）
+  const patchRow = (planId, changes, logEntry) => {
+    setActiveField(null);
+    return patchRowRaw(planId, changes, logEntry, { onAfter: flashCard });
+  };
+
+  // 包装：saveSettings 成功后关弹窗
+  const saveSettings = async () => {
+    const ok = await saveSettingsRaw({
+      safety_date: safetyInput || null,
+      start_group_id: startGroupInput ? parseInt(startGroupInput) : null,
+      start_leader_idx: startLeaderInput !== '' ? parseInt(startLeaderInput) : undefined,
+    });
+    if (ok) setShowSettings(false);
+  };
+
+  // 包装：regenerate 需要先确认（文案用到 monthLabel，所以留在主文件）
+  const regenerate = async () => {
+    if (!window.confirm(`重新生成 ${monthLabel(month)} 培训计划？已有修改会丢失。`)) return;
+    await regenerateRaw();
+  };
+
+
   // ─ 2026-11-29：照片相关的 9 个 state + 6 个函数抽到 usePhotoAlbum ─
   // 必须放在 plan/adminPwd/user 之后调用，hook 内部要用它们。
   const photo = usePhotoAlbum({ plan, adminPwd, user });
@@ -84,12 +122,6 @@ function WorkshopScreen({ user, onBack }) {
   const hasEditPerm = !!(adminPwd || isInstructor); // 有权限（不管当前是否在编辑模式）
   const canEdit = hasEditPerm && wsEditMode;         // 实际可编辑
 
-  const hdrs = () => {
-    const h = { 'Content-Type': 'application/json' };
-    if (adminPwd) h['x-admin-password'] = adminPwd;
-    if (isInstructor && !adminPwd) h['x-instructor-id'] = String(user.staffId);
-    return h;
-  };
 
   // 点击人员按钮的统一处理：震动 + 日期判断 + 打开对应弹窗
   const handleMemberClick = async (m, p, evMap, monthPlanItems, currentItems, allM) => {
@@ -108,18 +140,6 @@ function WorkshopScreen({ user, onBack }) {
     setMemberCheckModal(prev => prev ? ({...prev, monthItems:data?.items||[], monthDone:data?.done||0, monthTotal:data?.total||0}) : null);
   };
 
-  const load = async (m) => {
-    setLoading(true);
-    const [d, st] = await Promise.all([
-      apiJson(`/api/workshop/training-plan?month=${m}`).catch(() => null),
-      user ? apiJson(`/api/workshop/my-status?month=${m}&staff_id=${user.staffId}`).catch(() => []) : Promise.resolve([]),
-    ]);
-    if (d) setPlan(d);
-    setMyStatus(st || []);
-    setLoading(false);
-  };
-
-  useEffect(() => { load(month); }, [month]);
 
   // 找到我所在的小组ID
   const myGroupId = plan ? (() => {
@@ -156,13 +176,10 @@ function WorkshopScreen({ user, onBack }) {
     setConfirmingId(null);
   };
 
+  // 切换月份：先收起正在展开的行内编辑（UI 逻辑留在这里）
   const shiftMonth = (delta) => {
     setActiveField(null);
-    setMonth(m => {
-      const d = new Date(m + '-01');
-      d.setMonth(d.getMonth() + delta);
-      return d.toISOString().slice(0, 7);
-    });
+    shiftMonthRaw(delta);
   };
 
   const confirmAdminPwd = () => {
@@ -171,48 +188,7 @@ function WorkshopScreen({ user, onBack }) {
     setShowAdminInput(false);
   };
 
-  // 确保有权限才提交：管理员密码 或 教员身份
-  const ensurePwd = () => {
-    if (adminPwd || isInstructor) return true;
-    setShowAdminInput(true);
-    return false;
-  };
 
-  const saveSettings = async () => {
-    if (!ensurePwd()) return;
-    await api('/api/admin/training-plan/settings', {
-      method: 'PUT', headers: hdrs(),
-      body: JSON.stringify({ month, safety_date: safetyInput || null, start_group_id: startGroupInput ? parseInt(startGroupInput) : null, start_leader_idx: startLeaderInput !== '' ? parseInt(startLeaderInput) : undefined })
-    });
-    setShowSettings(false);
-    load(month);
-  };
-
-  const regenerate = async () => {
-    if (!ensurePwd()) return;
-    if (!window.confirm(`重新生成 ${monthLabel(month)} 培训计划？已有修改会丢失。`)) return;
-    await api('/api/admin/training-plan/regenerate', { method: 'POST', headers: hdrs(), body: JSON.stringify({ month }) });
-    load(month);
-  };
-
-  // 生成变更日志前缀：日期 时间 操作人
-  const logNow = () => {
-    const tz = new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Shanghai'}));
-    const pad = n => String(n).padStart(2,'0');
-    return `${tz.getFullYear()}/${pad(tz.getMonth()+1)}/${pad(tz.getDate())} ${pad(tz.getHours())}:${pad(tz.getMinutes())} ${user?.name||'admin'}`;
-  };
-
-  // 通用保存单字段变更
-  const patchRow = async (planId, changes, logEntry) => {
-    if (!ensurePwd()) return;
-    setActiveField(null);
-    await api(`/api/admin/training-plan/${planId}`, {
-      method: 'PUT', headers: hdrs(),
-      body: JSON.stringify({ ...changes, log_entry: logEntry || undefined })
-    });
-    flashCard(planId);
-    load(month);
-  };
 
 
 
