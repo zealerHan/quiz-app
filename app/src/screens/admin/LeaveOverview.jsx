@@ -69,13 +69,6 @@ const SOURCE_LABEL = { workshop: "车间表", supplement: "补录", app: "本人
 // 注意：不要用 String(value) 直接兜——对象会变成 "[object Object]"，看着像数据错乱，
 // 分不清是真值还是兜底。这里显式标出来，便于回头修数据源头。
 function safe(v) {
-  // 探针：记录每一条被渲染的值，崩溃后可从 window.__safeLog 回看最后一个可疑值
-  if (typeof window !== "undefined") {
-    (window.__safeLog = window.__safeLog || []).push(
-      (typeof v === "object" ? "OBJECT:" + JSON.stringify(v) : typeof v + ":" + String(v)).slice(0, 120)
-    );
-    if (window.__safeLog.length > 300) window.__safeLog.shift();
-  }
   if (v === null || v === undefined || v === "") return "";
   const t = typeof v;
   if (t === "string" || t === "number" || t === "boolean") return v;
@@ -212,85 +205,6 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
     outline: "none", boxSizing: "border-box",
   };
 
-  // 二分开关：?bisect=N 用来逐步排除弹窗内部的渲染段，定位完就删
-  const bisect = (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("bisect")) || "0";
-  if (bisect === "1") {
-    return <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.7)", zIndex: 100, padding: 20, color: "#fff" }}>
-      BISECT-1 纯容器 OK · {safe(person.name)}
-    </div>;
-  }
-  // BISECT-2：只渲染 header（名字 + 车峰标记 + 年份/条数 + 两个按钮）
-  if (bisect === "2") {
-    return (
-      <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.7)", zIndex: 100, padding: 20, color: "#fff" }}>
-        <div style={{ display: "flex", alignItems: "flex-start", marginBottom: 11 }}>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 15, fontWeight: 700 }}>
-              {safe(person.name)}
-              {(person.is_cp === true || person.is_cp === 1) ? <span>车峰</span> : null}
-            </div>
-            <div style={{ fontSize: 10.5 }}>
-              {safe(year)} 年 · {safe(records.length)} 条记录
-            </div>
-          </div>
-          <button onClick={() => setAdding(true)}>＋补录</button>
-          <button onClick={onClose}>✕</button>
-        </div>
-        BISECT-2 header OK
-      </div>
-    );
-  }
-  // BISECT-3：header 之后再加 loading 段 + 额度行 + 记录行
-  if (bisect === "3") {
-    return (
-      <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.7)", zIndex: 100, padding: 20, color: "#fff", overflow: "auto" }}>
-        <div>BISECT-3 · {safe(person.name)} · {safe(year)} · {safe(records.length)}条</div>
-        {loading && <div>loading…</div>}
-        {!loading && lines.length > 0 && (
-          <div>{lines.map((l) => <span key={l.name}>{safe(l.name)} {safe(typeText(l))}</span>)}</div>
-        )}
-        {!loading && records.length === 0 && <div>无相关记录</div>}
-        {!loading && records.map((r) => (
-          <div key={r.id}>
-            <span>{safe(r.leave_type)}</span>
-            <span>{safe(STATUS_LABEL[r.status] || r.status)}</span>
-            {r.source && <span>{safe(SOURCE_LABEL[r.source] || r.source)}</span>}
-            <span>{safe(r.start_date === r.end_date ? r.start_date : r.start_date + " ~ " + r.end_date)}</span>
-            <span>{safe(fmt(r.days))}天</span>
-            {r.relief_note && <div>{safe(r.relief_note)}</div>}
-          </div>
-        ))}
-        BISECT-3 recordlist OK
-      </div>
-    );
-  }
-  // BISECT-4：原版第一层容器 + 原版 header + 原版额度行（带 var 样式），不含表单
-  if (bisect === "4") {
-    return (
-      <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.68)", display: "flex", alignItems: "flex-end", justifyContent: "center", zIndex: 100 }}>
-        <div style={{ width: "100%", maxWidth: 460, background: "var(--card)", border: "1px solid var(--border)", borderRadius: "16px 16px 0 0", padding: "15px 15px 26px", maxHeight: "84vh", overflowY: "auto" }}>
-          <div style={{ fontSize: 15, fontWeight: 700, color: "var(--text)" }}>{safe(person.name)}</div>
-          {!loading && lines.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
-              {lines.map((l) => {
-                const over = l.total > 0 && l.used > l.total;
-                return (
-                  <span key={l.name} style={{
-                    fontSize: 11, padding: "3px 9px", borderRadius: 6,
-                    background: "var(--p-navy-16-a60)",
-                    border: `1px solid ${over ? "rgba(232,114,60,0.5)" : "var(--border)"}`,
-                    color: over ? "#e8723c" : "var(--text)",
-                  }}>{safe(l.name)} {safe(typeText(l))}</span>
-                );
-              })}
-            </div>
-          )}
-          BISECT-4 styled OK
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div onClick={onClose} style={{
       position: "fixed", inset: 0, background: "rgba(0,0,0,0.68)",
@@ -329,7 +243,9 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
           }}>✕</button>
         </div>
 
-        {loading && <div style={{ textAlign: "center", padding: "22px 0" }}>BISECT-1 loading</div>}
+        {loading && <div style={{ textAlign: "center", padding: "22px 0" }}>
+          <div className="spinner" style={{ margin: "0 auto" }} />
+        </div>}
 
         {/* 各假别额度 */}
         {!loading && lines.length > 0 && (
@@ -575,9 +491,8 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
               }}>{busy ? "提交中" : "确认补录"}</button>
             </div>
           </div>
-        ) : (
-          {/* 老韩 2026-11-27：顶部右上角已有「＋补录」，底部这个重复了，去掉 */}
-        )}
+        ) : null}
+        {/* 老韩 2026-11-27：顶部右上角已有「＋补录」，底部这个重复了，去掉 */}
       </div>
     </div>
   );
