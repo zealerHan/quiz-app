@@ -519,22 +519,13 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
       </div>
       {/* 人员列表 - 按固定编号站位（2026-11-30 老韩要求重做）
           要点：
-          1) 用 roster_seq（班组编制序号，1-3 班组长、4-41 组员）当固定编号，
-             不随人员增减/排序变化；空位也占一格，谁在谁不在、缺几个号一眼看出来。
+          1) 在编框编号 1..30 连续排满，1/2/3 恒为班组长（老韩 2026-11-30 定版）；
+             车峰框单独编号。编号只表示「在框内第几个」，人员进出自动补位不留空号。
           2) 卡片内统一中轴对称：编号 → 姓名 → 标签，都居中，长名字省略号不撑破格子。
           3) 标签风格统一（同样大小、同样描边），不再一牌子一个字号。
           4) 车峰/测试等身份只做标签，不再把整张卡片刷成不同底色，避免一片花。 */}
       {(()=>{
-        // 编制编号上限：按现有最大 roster_seq 取，缺号的人也保留空位
-        const seqs = members.map(m=>m.roster_seq).filter(v=>v!=null).map(Number);
-        const maxSeq = seqs.length ? Math.max(...seqs) : 0;
-        const bySeq = {};
-        for (const m of members) {
-          if (m.roster_seq != null) bySeq[Number(m.roster_seq)] = m;
-        }
-        // 没有编号的人（历史上手工添加、未排号）单独排在最后，不占用 1..maxSeq
-        const noSeq = members.filter(m=>m.roster_seq == null);
-        if (maxSeq === 0 && noSeq.length === 0) {
+        if (members.length === 0) {
           return <div style={{padding:'20px',textAlign:'center',color:'var(--muted)',fontSize:13}}>暂无人员，请添加</div>;
         }
 
@@ -549,7 +540,8 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
         );
 
         const renderCard = (seq, m) => {
-          // 空位：编制里有号，但这人已不在系统里
+          // 兜底：理论上现在不会走到（在编框按数组下标连续编号，不会有空位）。
+          // 保留是为了将来若改回「按编制序号站位」时不会崩。
           if (!m) {
             return (
               <div key={'empty_'+seq} style={{
@@ -617,19 +609,25 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
         };
 
         // ── 分成两个框 ──────────────────────────────────────────────
-        // 在编框：按编号 1..maxSeq 站位，空号也占一格标「空缺」
-        // 车峰框：不占编号位，按编号排序跟在后面
-        // 某人改了身份，重载后自动从一个框消失、出现在另一个框（老韩 2026-11-30 要求）
-        const activeCells = [];
-        for (let i = 1; i <= maxSeq; i++) {
-          const m = bySeq[i];
-          if (m && m.is_cp) continue;   // 车峰不占在编的编号格
-          activeCells.push(m ? renderCard(i, m) : renderCard(i, null));
-        }
-        const cpMembers = members.filter(m=>!!m.is_cp)
-          .sort((a,b)=>(a.roster_seq??999)-(b.roster_seq??999));
-        const cpCells = cpMembers.map(m=>renderCard(m.roster_seq ?? '—', m));
-        const activeCount = members.filter(m=>!m.is_cp).length;
+        // 在编框：编号 1..30 连续排满，1/2/3 恒为班组长（老韩 2026-11-30 定版）。
+        //   编号是「班组小板块」内的位置号，跟着人员进出自动补位，不留空号；
+        //   一个人回班组就补进空出来的号，转车峰就把号让给后面的人。
+        //   排序仍以 roster_seq（原班组编制序号）为准，所以相对次序不变。
+        // 车峰框：不占在编的编号位，单独从 1 编起。
+        // 某人改了身份，重载后自动从一个框消失、出现在另一个框。
+        const sortBySeq = (a,b) => (a.roster_seq??999)-(b.roster_seq??999)
+          || String(a.id).localeCompare(String(b.id));
+        const activeMembers = members.filter(m=>!m.is_cp).sort(sortBySeq);
+        const cpMembers = members.filter(m=>!!m.is_cp).sort(sortBySeq);
+        // 1/2/3 恒为班组长：把班组长提到最前，保证前三个号永远是组长
+        const leadersFirst = (list) => [
+          ...list.filter(m=>!!m.is_leader),
+          ...list.filter(m=>!m.is_leader),
+        ];
+        const activeSorted = leadersFirst(activeMembers);
+        const activeCells = activeSorted.map((m,i)=>renderCard(i+1, m));
+        const cpCells = cpMembers.map((m,i)=>renderCard(i+1, m));
+        const activeCount = activeMembers.length;
 
         const gridStyle = {
           display:'grid',
