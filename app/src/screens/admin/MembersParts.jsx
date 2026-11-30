@@ -658,7 +658,13 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
         for (const m of noSeq) cells.push(renderCard('—', m));
 
         return (
-          <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:'5px 6px',marginBottom:10}}>
+          <div style={{
+            display:'grid',
+            // minmax(0,1fr) 而不是 1fr：1fr 会被内容撑开，标签多的格子变宽、少的变窄，
+            // 看上去一格大一格小。minmax(0,..) 强制等宽（2026-11-30 实测）
+            gridTemplateColumns:'repeat(4,minmax(0,1fr))',
+            gap:'5px 6px', marginBottom:10,
+          }}>
             {cells}
           </div>
         );
