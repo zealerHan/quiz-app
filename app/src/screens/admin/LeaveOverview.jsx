@@ -26,7 +26,7 @@
 //                「无相关记录」+ 补录按钮，休超的加备注按钮
 // ══════════════════════════════════════════════════════════════════
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useLayoutEffect } from "react";
 import { apiJson } from "../../shared.jsx";
 import { ErrorBoundary } from "../../ErrorBoundary.jsx";
 
@@ -552,12 +552,8 @@ function PersonRow({ p, idx, onOpen }) {
         fontSize: 12.5, color: "var(--text)", fontWeight: 600, flexShrink: 0,
       }}>{p.name}</span>
 
-      {/* 假别简称紧跟名字，超出的省略（点开看全部） */}
-      <span style={{
-        display: "flex", gap: 3, overflow: "hidden", minWidth: 0, flexShrink: 1,
-      }}>
-        <TypeInline list={p.by_type} />
-      </span>
+      {/* 假别明细紧跟名字：空间够显全称，挤了自动切简称（见 FitTypes） */}
+      <FitTypes list={p.by_type} />
 
       {p.pending > 0 && (
         <span style={{ fontSize: 9.5, color: "#e8a726", flexShrink: 0 }}>待批{fmt(p.pending)}</span>
@@ -595,10 +591,8 @@ function CpRow({ p, idx }) {
     }}>
       <span style={{ minWidth: 16, opacity: 0.65 }}>{idx + 1}</span>
       <span>{p.name}</span>
-      {/* 与在编行统一：假别简称紧跟名字后面；不换行、超出省略，保持单行 */}
-      <span style={{ display: "flex", gap: 3, overflow: "hidden", minWidth: 0 }}>
-        <TypeInline list={p.by_type} />
-      </span>
+      {/* 与在编行统一：空间够显全称，挤了自动切简称 */}
+      <FitTypes list={p.by_type} />
       <span style={{ marginLeft: "auto", color: over ? "#e8723c" : "var(--muted)", whiteSpace: "nowrap" }}>
         {p.total === 0 && p.used > 0
           ? `已休${fmt(p.used)}`
