@@ -465,20 +465,39 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
 
   return (
     <div>
-      {/* 班组长固定行 */}
+      {/* 班组长固定行 —— 与下面网格同一套排版：编号居中 / 姓名居中 / 标签居中，
+          字号与网格一致，避免上面一行显得比下面大一号（2026-11-30 统一） */}
       {(()=>{
-        const leaders=members.filter(m=>!!m.is_leader).sort((a,b)=>(a.rotation_order??999)-(b.rotation_order??999) || String(a.id).localeCompare(String(b.id)));
+        const leaders=members.filter(m=>!!m.is_leader)
+          .sort((a,b)=>(a.rotation_order??999)-(b.rotation_order??999) || String(a.id).localeCompare(String(b.id)));
         if(!leaders.length) return null;
         return (
-          <div style={{display:'flex',alignItems:'center',gap:6,padding:'8px 12px 6px',flexWrap:'wrap'}}>
-            <span style={{fontSize:11,color:'var(--muted)',flexShrink:0,marginRight:2}}>班组长</span>
+          <div style={{display:'flex',alignItems:'stretch',gap:6,padding:'8px 12px 6px',flexWrap:'wrap'}}>
+            <span style={{fontSize:11,color:'var(--muted)',flexShrink:0,alignSelf:'center',marginRight:2}}>班组长</span>
             {leaders.map(m=>(
-              <div key={m.id} onClick={()=>openEdit(m)} style={{display:'flex',flexDirection:'column',gap:1,padding:'5px 12px',background:m.on_leave?'var(--p-blue-65-a08)':'var(--p-amber-50-a08)',border:`1px solid ${m.on_leave?'var(--p-blue-65-a40)':'var(--p-amber-50-a38)'}`,borderRadius:6,cursor:'pointer',minWidth:56,opacity:m.on_leave?0.75:1}}>
-                <div style={{fontSize:12,fontWeight:700,color:m.on_leave?'var(--muted)':'var(--p-amber-56)',whiteSpace:'nowrap'}}>{m.real_name||'（未设）'}</div>
-                <div style={{fontSize:11,color:m.on_leave?'var(--muted)':'var(--p-amber-43)'}}>{m.on_leave?'休假中':'班组长'}</div>
+              <div key={m.id} onClick={()=>openEdit(m)}
+                title={`${m.real_name||m.id}${m.phone_tail?' · 尾号'+m.phone_tail:''}`}
+                style={{
+                  display:'flex',flexDirection:'column',alignItems:'center',gap:2,
+                  padding:'4px 10px 5px', minWidth:64, cursor:'pointer',
+                  background: m.on_leave ? 'var(--p-blue-65-a08)' : 'var(--p-amber-50-a08)',
+                  border:`1px solid ${m.on_leave?'var(--p-blue-65-a40)':'var(--p-amber-50-a38)'}`,
+                  borderRadius:6, opacity:m.on_leave?0.75:1,
+                }}>
+                <div style={{fontSize:10,lineHeight:1.2,color:'var(--p-slate-45)',fontVariantNumeric:'tabular-nums'}}>
+                  {m.roster_seq ?? '—'}
+                </div>
+                <div style={{fontSize:12,fontWeight:700,lineHeight:1.25,textAlign:'center',whiteSpace:'nowrap',
+                  color:m.on_leave?'var(--muted)':'var(--p-amber-56)'}}>{m.real_name||'（未设）'}</div>
+                <span style={{
+                  fontSize:10.5,lineHeight:1.5,padding:'1px 5px',borderRadius:4,
+                  color:m.on_leave?'var(--muted)':'var(--p-amber-43)',
+                  border:`1px solid ${m.on_leave?'var(--p-blue-65-a40)':'var(--p-amber-50-a38)'}`,
+                  whiteSpace:'nowrap',
+                }}>{m.on_leave?'休假中':'组长'}</span>
               </div>
             ))}
-            <button onClick={openRotation} style={{fontSize:11,padding:'4px 9px',borderRadius:6,border:'1px solid var(--p-amber-50-a40)',background:'var(--p-amber-50-a08)',color:'var(--p-amber-56)',cursor:'pointer',flexShrink:0}}>⚙ 轮训</button>
+            <button onClick={openRotation} style={{fontSize:11,padding:'4px 9px',borderRadius:6,border:'1px solid var(--p-amber-50-a40)',background:'var(--p-amber-50-a08)',color:'var(--p-amber-56)',cursor:'pointer',flexShrink:0,alignSelf:'center'}}>⚙ 轮训</button>
           </div>
         );
       })()}
@@ -534,45 +553,115 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
           </div>
         </>}
       </div>
-      {/* 人员列表 - 四列卡片网格 */}
-      <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:'5px 6px',marginBottom:10}}>
-        {members.length===0&&<div style={{gridColumn:'1/-1',padding:'20px',textAlign:'center',color:'var(--muted)',fontSize:13}}>暂无人员，请添加</div>}
-        {(()=>{
-          const sg=arr=>[...arr].sort((a,b)=>String(b.id).localeCompare(String(a.id)));
-          // 排序：无身份 → 教员 → 免答 → 其他（车峰/测试），班组长已单独置顶
-          const pure=sg(members.filter(m=>!m.is_leader&&!m.is_instructor&&!m.is_exempt&&!m.is_cp&&!m.is_tester));
-          const instr=sg(members.filter(m=>!!m.is_instructor&&!m.is_leader));
-          const exempt=sg(members.filter(m=>!!m.is_exempt&&!m.is_leader&&!m.is_instructor));
-          const others=sg(members.filter(m=>!m.is_leader&&!m.is_instructor&&!m.is_exempt&&(!!m.is_cp||!!m.is_tester)));
-          return [...pure,...instr,...exempt,...others];
-        })().map(m=>{
-          const isDup=members.filter(x=>x.real_name===m.real_name).length>1;
-          let nameCol,bg,border;
-          if(m.is_instructor){nameCol='var(--p-blue-68)';bg='var(--p-blue-60-a07)';border='var(--p-blue-60-a28)';}
-          else if(m.is_exempt){nameCol='var(--muted)';bg='var(--p-blue-47-a07)';border='var(--p-blue-47-a28)';}
-          else if(m.is_cp){nameCol='var(--p-amber-53)';bg='var(--p-amber-53-a07)';border='var(--p-amber-53-a28)';}
-          else if(m.is_tester){nameCol='var(--p-purple-75)';bg='var(--p-purple-65-a07)';border='var(--p-purple-65-a25)';}
-          else{nameCol='var(--text)';bg='var(--p-navy-10-a80)';border='var(--p-navy-22-a80)';}
-          if(isDup) nameCol='var(--p-red-82)';
-          if(batchSelected.has(m.id)){bg='var(--p-blue-60-a15)';border='var(--p-blue-60-a55)';}
+      {/* 人员列表 - 按固定编号站位（2026-11-30 老韩要求重做）
+          要点：
+          1) 用 roster_seq（班组编制序号，1-3 班组长、4-41 组员）当固定编号，
+             不随人员增减/排序变化；空位也占一格，谁在谁不在、缺几个号一眼看出来。
+          2) 卡片内统一中轴对称：编号 → 姓名 → 标签，都居中，长名字省略号不撑破格子。
+          3) 标签风格统一（同样大小、同样描边），不再一牌子一个字号。
+          4) 车峰/测试等身份只做标签，不再把整张卡片刷成不同底色，避免一片花。 */}
+      {(()=>{
+        // 编制编号上限：按现有最大 roster_seq 取，缺号的人也保留空位
+        const seqs = members.map(m=>m.roster_seq).filter(v=>v!=null).map(Number);
+        const maxSeq = seqs.length ? Math.max(...seqs) : 0;
+        const bySeq = {};
+        for (const m of members) {
+          if (m.roster_seq != null) bySeq[Number(m.roster_seq)] = m;
+        }
+        // 没有编号的人（历史上手工添加、未排号）单独排在最后，不占用 1..maxSeq
+        const noSeq = members.filter(m=>m.roster_seq == null);
+        if (maxSeq === 0 && noSeq.length === 0) {
+          return <div style={{padding:'20px',textAlign:'center',color:'var(--muted)',fontSize:13}}>暂无人员，请添加</div>;
+        }
+
+        // 标签：统一 10.5px、4px 圆角、细描边，居中排布
+        const Tag = ({label, color, solid}) => (
+          <span style={{
+            fontSize: 10.5, lineHeight: 1.5, padding: '1px 5px', borderRadius: 4,
+            color, border: `1px solid ${solid ? color : 'currentColor'}`,
+            opacity: solid ? 1 : 0.85, whiteSpace: 'nowrap',
+            background: solid ? 'transparent' : 'rgba(255,255,255,0.03)',
+            borderColor: color,
+          }}>{label}</span>
+        );
+
+        const renderCard = (seq, m) => {
+          // 空位：编制里有号，但这人已不在系统里
+          if (!m) {
+            return (
+              <div key={'empty_'+seq} style={{
+                display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center',
+                gap: 1, padding: '6px 4px', borderRadius: 6, minHeight: 58,
+                background: 'transparent', border: '1px dashed var(--p-navy-22-a80)',
+                color: 'var(--p-slate-30)', fontSize: 11,
+              }} title={`编号 ${seq} 空缺`}>
+                <div style={{fontSize:10,opacity:0.6,lineHeight:1.2}}>{seq}</div>
+                <div style={{fontSize:11,lineHeight:1.2}}>空缺</div>
+              </div>
+            );
+          }
+          const isDup = members.filter(x=>x.real_name===m.real_name).length>1;
+          const sel = batchSelected.has(m.id);
+          // 卡片底色只表达「选中」，身份全靠标签 —— 原来五种底色叠在一起很花
+          const bg = sel ? 'var(--p-blue-60-a15)' : 'var(--p-navy-10-a80)';
+          const border = sel ? 'var(--p-blue-60-a55)' : 'var(--p-navy-22-a80)';
+          const nameCol = isDup ? 'var(--p-red-82)' : 'var(--text)';
+
+          // 标签内容
+          const tags = [];
+          if (m.is_leader) tags.push({label:'组长', color:'var(--amber)'});
+          if (m.is_instructor) tags.push({label:'教员', color:'var(--blue)'});
+          if (m.is_tester) tags.push({label:'测', color:'var(--p-purple-65)'});
+          if (m.is_exempt && !m.is_leader) tags.push({label:'免答', color:'var(--muted)'});
+          if (m.is_cp) {
+            const cn = m.group_name ? (m.group_name.match(/[一二三四五六七八九十\d]+/)||[''])[0] : '';
+            tags.push(cn
+              ? {label:`峰·${cn}组`, color:'var(--p-amber-47)'}
+              : {label:'峰·未归组', color:'var(--red)'});
+          }
+
           return (
             <div key={m.id} onClick={()=>batchMode?toggleSelect(m.id):openEdit(m)}
-              style={{display:'flex',flexDirection:'column',gap:2,padding:'6px 8px',background:bg,border:`1px solid ${border}`,borderRadius:6,minWidth:0,cursor:'pointer',position:'relative'}}>
-              {batchMode&&<input type="checkbox" checked={batchSelected.has(m.id)} onChange={()=>toggleSelect(m.id)} onClick={e=>e.stopPropagation()} style={{position:'absolute',top:5,right:5,width:13,height:13,accentColor:'var(--blue)'}}/>}
-              <div style={{fontSize:12,fontWeight:700,color:nameCol,lineHeight:1.3,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',paddingRight:batchMode?16:0}}>
-                {m.real_name||'（未设）'}
-              </div>
-              <div style={{fontSize:11,color:'var(--muted)',display:'flex',gap:3,flexWrap:'wrap',alignItems:'center'}}>
-                {!!m.is_instructor&&<Badge label="教员" color="var(--blue)"/>}
-                {!!m.is_leader&&<Badge label="组长" color="var(--amber)"/>}
-                {!!m.is_exempt&&!m.is_leader&&<Badge label="免答" color="var(--muted)"/>}
-                {!!m.is_tester&&<Badge label="测" color="var(--p-purple-65)"/>}
-                {!!m.is_cp&&<Badge label={m.group_name ? `峰·${(m.group_name.match(/[一二三四五六七八九十\d]+/)||[''])[0]}组` : '峰·未归组'} color={m.group_name ? 'var(--p-amber-47)' : 'var(--red)'}/>}
+              title={`${m.real_name||m.id}${m.phone_tail?' · 尾号'+m.phone_tail:''}`}
+              style={{
+                display:'flex', flexDirection:'column', alignItems:'center', gap:2,
+                padding:'5px 4px 6px', background:bg, border:`1px solid ${border}`,
+                borderRadius:6, minWidth:0, cursor:'pointer', position:'relative', minHeight:58,
+              }}>
+              {batchMode && <input type="checkbox" checked={sel} onChange={()=>toggleSelect(m.id)}
+                onClick={e=>e.stopPropagation()}
+                style={{position:'absolute',top:4,right:4,width:12,height:12,accentColor:'var(--blue)'}}/>}
+              {/* 编号：固定站位，始终显示 */}
+              <div style={{
+                fontSize:10, lineHeight:1.2, color:'var(--p-slate-45)', fontVariantNumeric:'tabular-nums',
+              }}>{seq}</div>
+              {/* 姓名：居中、超长省略 */}
+              <div style={{
+                fontSize:12, fontWeight:700, color:nameCol, lineHeight:1.25, width:'100%',
+                textAlign:'center', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap',
+              }}>{m.real_name||'（未设）'}</div>
+              {/* 标签：居中换行 */}
+              <div style={{
+                display:'flex', flexWrap:'wrap', gap:2, justifyContent:'center',
+                alignItems:'center', width:'100%', minHeight:16,
+              }}>
+                {tags.map(t=><Tag key={t.label} label={t.label} color={t.color}/>)}
               </div>
             </div>
           );
-        })}
-      </div>
+        };
+
+        const cells = [];
+        for (let i = 1; i <= maxSeq; i++) cells.push(renderCard(i, bySeq[i]));
+        // 无编号人员追加在末尾
+        for (const m of noSeq) cells.push(renderCard('—', m));
+
+        return (
+          <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:'5px 6px',marginBottom:10}}>
+            {cells}
+          </div>
+        );
+      })()}
       {/* 班组长轮训弹窗 */}
       {showRotation && (() => {
         if (rotList.length === 0) return null;
