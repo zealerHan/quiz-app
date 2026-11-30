@@ -39,15 +39,34 @@ function loadApp() {
 
   // 解析出注册的路由清单：直接 require 后读 router.stack
   const router = require(leaveFile);
-  const list = [];
-  for (const layer of router.stack || []) {
-    if (layer.route) {
-      for (const m of Object.keys(layer.route.methods || {})) {
-        list.push({ method: m.toUpperCase(), path: layer.route.path });
+
+  // 2026-11-30 拆成多个子 router 后，父 router.stack 里只有 use() 的中间件，
+  // 真正的路由在 layer.handle.stack 里。必须递归展开，否则会误报
+  // 「丢失全部路由」——这个 bug 让我一度以为拆分把路由搞没了。
+  function flatten(stack) {
+    const out = [];
+    for (const layer of stack || []) {
+      if (layer.route) {
+        for (const m of Object.keys(layer.route.methods || {})) {
+          out.push({ method: m.toUpperCase(), path: layer.route.path });
+        }
+      } else if (layer.handle && Array.isArray(layer.handle.stack)) {
+        out.push(...flatten(layer.handle.stack));
       }
     }
+    return out;
   }
-  return list.sort((a, b) => (a.path + a.method).localeCompare(b.path + b.method));
+
+  const list = flatten(router.stack);
+  // 去重：同一路由可能被多个子 router 同时匹配（本项目不存在，但防御）
+  const seen = new Set();
+  const uniq = list.filter(r => {
+    const k = r.method + ' ' + r.path;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return uniq.sort((a, b) => (a.path + a.method).localeCompare(b.path + b.method));
 }
 
 // ── 采集一个快照 ──

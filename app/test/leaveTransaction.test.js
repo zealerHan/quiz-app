@@ -22,7 +22,22 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const SRC = join(__dirname, "..", "server", "routes", "leave.js");
+// 2026-11-30 拆分后，代码从 routes/leave.js（9 行转发层）搬到了 server/leave/ 下，
+// 所以这里读「所有相关文件拼起来」而不是只读一个。
+// 拼起来的顺序固定（按文件名排序），保证测试结果可复现。
+const LEAVE_DIR = join(__dirname, "..", "server", "leave");
+const SRC_FILES = [
+  join(LEAVE_DIR, "common.js"),
+  join(LEAVE_DIR, "route-quota.js"),
+  join(LEAVE_DIR, "route-apply.js"),
+  join(LEAVE_DIR, "route-shift.js"),
+  join(LEAVE_DIR, "route-notify.js"),
+  join(LEAVE_DIR, "route-relief.js"),
+];
+/** 读全部拆分后的源文件并拼接（测试做静态扫描，不关心文件边界） */
+function readAllSource() {
+  return SRC_FILES.map(f => readFileSync(f, "utf-8")).join("\n\n/* ==== 文件分隔 ==== */\n\n");
+}
 
 /** 把每个 db.transaction(() => { ... })() 的回调体抽出来 */
 function extractTransactionBodies(source) {
@@ -60,7 +75,7 @@ function extractTransactionBodies(source) {
 }
 
 describe("leave.js — 事务正确性", () => {
-  const source = readFileSync(SRC, "utf-8");
+  const source = readAllSource();
   const txs = extractTransactionBodies(source);
 
   test("至少存在事务（防止被误删）", () => {
@@ -117,7 +132,7 @@ describe("leave.js — 事务正确性", () => {
 });
 
 describe("leave.js — 申报接口的检查/写入原子性", () => {
-  const source = readFileSync(SRC, "utf-8");
+  const source = readAllSource();
 
   test("/api/leave/apply 的查重和余额校验必须在事务内", () => {
     // 定位 apply 路由
@@ -159,7 +174,7 @@ describe("leave.js — 申报接口的检查/写入原子性", () => {
 });
 
 describe("leave.js — 审计日志与业务写入同事务", () => {
-  const source = readFileSync(SRC, "utf-8");
+  const source = readAllSource();
 
   /**
    * 从 router.post('/path' 这种真实定义处截取到下一个路由定义。
