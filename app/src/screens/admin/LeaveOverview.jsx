@@ -227,7 +227,9 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 15, fontWeight: 700, color: "var(--text)" }}>
               {safe(person.name)}
-              {person.is_cp ? <span style={{
+              {/* is_cp 可能是对象（车峰区 setDetail 时手动塞 true，总览行则根本没这字段），
+                  用 === 收紧，避免真值对象参与渲染判断 */}
+              {(person.is_cp === true || person.is_cp === 1) ? <span style={{
                 marginLeft: 6, fontSize: 9.5, padding: "1px 5px", borderRadius: 3,
                 background: "rgba(232,167,38,0.14)", border: "1px solid rgba(232,167,38,0.4)",
                 color: "#e8a726", fontWeight: 400,
