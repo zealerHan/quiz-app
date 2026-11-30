@@ -4,7 +4,7 @@ const fs = require('fs');
 const multer = require('multer');
 const { db, PHOTO_DIR } = require('../db');
 const { adminAuth, workshopEditAuth, logAdmin } = require('../middleware');
-const { getTrainingPlanForDate, getSetting, getLeaderRotation, isWorkday, getWorkdayCalendar, getPlanInstructorId, getPlanParticipants, getMonthRequiredStaff } = require('../helpers');
+const { getTrainingPlanForDate, getSetting, getLeaderRotation, isWorkday, getWorkdayCalendar, getPlanInstructorId, getPlanParticipants, getMonthRequiredStaff, getCpStatusOn } = require('../helpers');
 const { fmtDate, sendGroupPush, getPlanMemberNames, queueMemberNotice, flushMemberNotice } = require('../push');
 const { serverError } = require('../errors');
 
@@ -204,14 +204,25 @@ function buildPlanResponse(yearMonth) {
       // 专项培训（不挂小组）：给一个虚拟 group，前端才能显示参训人员/「调组员」/「确认点评」
       // 参训人员 = 计划级勾选（overrides 的 added），可从全体班组人员里单独点选
       if (!group && p.plan_type !== '中旬会' && p.plan_type !== '轮空') {
-        const cpIds = new Set((allStaff || []).filter(s => s.is_cp).map(s => String(s.id)));
-        const picked = (overridesByPlan[p.id]?.added || []).filter(a => !cpIds.has(String(a.id)));
+        // 车峰过滤同样按「当天」状态，见 helpers.getCpStatusOn 的说明
+        const picked = (overridesByPlan[p.id]?.added || []).filter(
+          a => getCpStatusOn(a.id, p.shift_date) === 0
+        );
         const ov = p.instructor_id_override ? staffMap[p.instructor_id_override] : null;
         group = {
           id: null, name: '专项培训', is_special: 1,
           instructor_id: p.instructor_id_override || null,
           instructor_name: ov ? (ov.real_name || ov.name) : null,
           members: picked.map(a => ({ id: a.id, real_name: a.real_name, name: a.name })),
+        };
+      }
+      // 小组名单按「该场培训当天」的车峰状态过滤。
+      // 不能直接用 group.members 的 is_cp 现值 —— 回溯历史月份时会用今天的车峰名单，
+      // 让 11-25 才回班组的人出现在 10 月日程上（2026-11-30 老韩发现的问题）。
+      if (group && group.members) {
+        group = {
+          ...group,
+          members: group.members.filter(m => getCpStatusOn(m.id, p.shift_date) === 0),
         };
       }
       return {

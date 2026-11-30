@@ -117,12 +117,75 @@ router.delete('/api/staff/:id', adminAuth, (req, res) => {
 router.put('/api/staff/:id', adminAuth, (req, res) => {
   const { real_name, phone_tail, is_exempt, is_tester, is_cp, is_leader, is_instructor } = req.body;
   if (!real_name?.trim()) return res.status(400).json({ error: '姓名不能为空' });
+  // 变更前快照：日志必须能回答「谁、what 值改成了 what 值」。
+  // 原实现只记新状态（"工号22197 郭文亮"），转车峰和转回班组记出来一模一样，
+  // 事后完全无法还原变动方向（2026-11-30 老韩提出要人员变动记录）。
+  const before = db.prepare('SELECT * FROM staff WHERE id=?').get(req.params.id);
   db.prepare('UPDATE staff SET name=?, real_name=?, phone_tail=?, is_exempt=?, is_tester=?, is_cp=?, is_leader=?, is_instructor=? WHERE id=?')
     .run(real_name.trim(), real_name.trim(), (phone_tail||'').toString().trim().slice(-4), is_exempt?1:0, is_tester?1:0, is_cp?1:0, is_leader?1:0, is_instructor?1:0, req.params.id);
   // 注意：车峰（is_cp=1）是临时调整跑车方式，**保留组籍**（回岗时间不定，少则一月多则数月），
   // 只做名单过滤、不删 training_group_members，否则回岗还得重新分配小组。
   // 原实现在这里删组籍，与"临时"语义不符，已于 2026-09-27 去掉。
-  logAdmin('编辑人员', `工号${req.params.id} ${real_name.trim()}${is_cp?'（车峰）':''}`, req.adminName);
+
+  // 只把真正变了的字段写进日志，避免一条记录里塞一堆没动过的字段。
+  const FLAGS = [
+    ['is_cp',       '车峰',   v => v ? '车峰' : '班组'],
+    ['is_instructor','教员',  v => v ? '是' : '否'],
+    ['is_leader',   '班组长', v => v ? '是' : '否'],
+    ['is_tester',   '测试',   v => v ? '是' : '否'],
+    ['is_exempt',   '免答',   v => v ? '是' : '否'],
+  ];
+  const changes = [];
+  for (const [key, label, fmt] of FLAGS) {
+    const ov = before ? (before[key] ? 1 : 0) : 0;
+    const nv = req.body[key] ? 1 : 0;
+    if (ov !== nv) changes.push(`${label}：${fmt(ov)} → ${fmt(nv)}`);
+  }
+  if (before && before.real_name !== real_name.trim()) changes.push(`姓名：${before.real_name || '-'} → ${real_name.trim()}`);
+  if (before && (before.phone_tail || '') !== (phone_tail || '').toString().trim().slice(-4)) {
+    changes.push(`手机尾号：${before.phone_tail || '-'} → ${(phone_tail || '').toString().trim().slice(-4) || '-'}`);
+  }
+
+  if (changes.length) {
+    // 车峰变动单独一个 action，方便后台按「人员变动」筛选
+    const isCpChange = changes.some(c => c.startsWith('车峰：'));
+    logAdmin(isCpChange ? '车峰变动' : '编辑人员',
+      `工号${req.params.id} ${real_name.trim()}｜${changes.join('；')}`, req.adminName);
+  }
+
+  // 车峰状态变了 → 自动写一条历史区间，供按「培训当天」判定名单使用。
+  // 不写的话，历史月份的培训名单会跟着当前 is_cp 漂移（2026-11-30 的 bug）。
+  // 生效日 = 今天（人员调整按月底做，当天起算新状态）。
+  if (before && ((before.is_cp ? 1 : 0) !== (is_cp ? 1 : 0))) {
+    const today = new Date().toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' })
+      .split('/').map(x => x.padStart(2, '0')).join('-');
+    try {
+      const open = db.prepare(
+        'SELECT * FROM staff_cp_history WHERE staff_id=? AND to_date IS NULL ORDER BY from_date DESC LIMIT 1'
+      ).get(req.params.id);
+      if (open) {
+        // 上一条未闭合：昨天为它的最后一天
+        const d = new Date(today + 'T00:00:00');
+        d.setDate(d.getDate() - 1);
+        const yest = d.toISOString().slice(0, 10);
+        if (open.from_date > yest) {
+          // 同一天内反复切换：直接改这条，不造 0 天的区间
+          db.prepare('UPDATE staff_cp_history SET is_cp=?, note=? WHERE id=?')
+            .run(is_cp ? 1 : 0, `当日变更 → ${is_cp ? '车峰' : '班组'}`, open.id);
+        } else {
+          db.prepare('UPDATE staff_cp_history SET to_date=? WHERE id=?').run(yest, open.id);
+          db.prepare('INSERT INTO staff_cp_history (staff_id,from_date,to_date,is_cp,note) VALUES (?,?,NULL,?,?)')
+            .run(req.params.id, today, is_cp ? 1 : 0, `${is_cp ? '转车峰' : '回班组'}（${req.adminName || 'admin'}）`);
+        }
+      } else {
+        db.prepare('INSERT INTO staff_cp_history (staff_id,from_date,to_date,is_cp,note) VALUES (?,?,NULL,?,?)')
+          .run(req.params.id, today, is_cp ? 1 : 0, `${is_cp ? '转车峰' : '回班组'}（${req.adminName || 'admin'}）`);
+      }
+    } catch (e) {
+      // 历史表写入失败不能挡住人事操作本身，但要留日志
+      console.error('[staff_cp_history] 写入失败:', e.message);
+    }
+  }
   res.json({ ok: true });
 });
 

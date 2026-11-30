@@ -129,7 +129,22 @@ const _bf = backfillQuestionTypes();
 if (_bf > 0) console.log(`[type-backfill] 启动回填 ${_bf} 道题`);
 
 
-// 辅助：查某日期的早班培训计划详情（含换人覆盖）
+// 辅助：查某人「在某一天」是否车峰。
+// 为什么需要：staff.is_cp 只有当前值，没有历史。若直接拿它过滤历史培训名单，
+// 回溯查 10 月日程时用的是「今天的」车峰状态 —— 11-30 老韩发现 10 月名单里
+// 冒出郭文亮、陈实（11-25 才回班组），又漏了刘毅、程彬（11-25 才转车峰）。
+// 有 staff_cp_history 记录时按日期查当时状态；无记录（大多数人）回落 is_cp 现值。
+function getCpStatusOn(staffId, dateStr) {
+  const h = db.prepare(`
+    SELECT is_cp FROM staff_cp_history
+    WHERE staff_id=? AND from_date<=? AND (to_date IS NULL OR to_date>=?)
+    ORDER BY from_date DESC LIMIT 1
+  `).get(String(staffId), dateStr, dateStr);
+  if (h) return h.is_cp ? 1 : 0;
+  const s = db.prepare('SELECT is_cp FROM staff WHERE id=?').get(String(staffId));
+  return s && s.is_cp ? 1 : 0;
+}
+
 // 辅助：查某日期的早班培训计划详情（含换人覆盖）
 function getTrainingPlanForDate(dateStr) {
   const plan = db.prepare("SELECT * FROM monthly_training_plans WHERE shift_date=? AND plan_type NOT IN ('轮空')").get(dateStr);
@@ -149,22 +164,28 @@ function getTrainingPlanForDate(dateStr) {
 
       // 基础组员（同时排除"原默认教员"和"override 后的有效教员"，
       // 避免互换后的另一位教员或被换走的教员仍出现在成员名单中）
-      // 并排除「车峰」人员（is_cp=1）：他们不属于本班组序列，答题统计/月末检查/小组显示
-      // 全部按 is_cp=0 口径，培训提醒名单必须一致，否则会出现"通知里有他、界面里没他"
+      // 并排除「车峰」人员：他们不属于本班组序列，答题统计/月末检查/小组显示
+      // 全部按班组口径，培训提醒名单必须一致，否则会出现"通知里有他、界面里没他"。
+      //
+      // ⚠️ 车峰过滤必须按「培训当天」的状态（getCpStatusOn），不能用 s.is_cp 现值：
+      //    is_cp 只有当前值，回溯历史月份会拿今天的车峰名单去算过去的人，
+      //    导致 11-25 才回班组的郭文亮/陈实出现在 10 月名单里（2026-11-30 老韩报的 bug）。
+      //    SQL 里不再写 is_cp 条件，改为查出来后在 JS 里按 plan.shift_date 过滤。
       const excludeIds = [groupDefaultInstructorId, effectiveInstructorId]
         .filter(Boolean).map(String);
       const placeholders = excludeIds.length ? excludeIds.map(()=>'?').join(',') : null;
-      const baseMembers = placeholders
+      const rawMembers = placeholders
         ? db.prepare(`
             SELECT s.id, s.real_name, s.name
             FROM training_group_members tgm JOIN staff s ON tgm.staff_id = s.id
-            WHERE tgm.group_id = ? AND COALESCE(s.is_cp,0)=0 AND tgm.staff_id NOT IN (${placeholders})
+            WHERE tgm.group_id = ? AND tgm.staff_id NOT IN (${placeholders})
           `).all(group.id, ...excludeIds)
         : db.prepare(`
             SELECT s.id, s.real_name, s.name
             FROM training_group_members tgm JOIN staff s ON tgm.staff_id = s.id
-            WHERE tgm.group_id = ? AND COALESCE(s.is_cp,0)=0
+            WHERE tgm.group_id = ?
           `).all(group.id);
+      const baseMembers = rawMembers.filter(m => getCpStatusOn(m.id, plan.shift_date) === 0);
 
       // 应用换人覆盖
       const overrides = db.prepare(
@@ -343,4 +364,4 @@ function getWorkdayCalendar(year) {
   return rows.map(r => ({ ...r, weekday: new Date(r.date + 'T00:00:00').getDay() }));
 }
 
-module.exports = { getShiftInfo, ensureCurrentCycle, getSetting, getCurrentCycle, calcPoints, detectQuestionType, TYPE_LABEL, backfillQuestionTypes, getTrainingPlanForDate, getLeaderRotation, isWorkday, getWorkdayCalendar, getPlanInstructorId, getPlanEvaluatedStaff, getPlanInstructorCompleted, getPlanParticipants, getMonthRequiredStaff };
+module.exports = { getShiftInfo, ensureCurrentCycle, getSetting, getCurrentCycle, calcPoints, detectQuestionType, TYPE_LABEL, backfillQuestionTypes, getTrainingPlanForDate, getCpStatusOn, getLeaderRotation, isWorkday, getWorkdayCalendar, getPlanInstructorId, getPlanEvaluatedStaff, getPlanInstructorCompleted, getPlanParticipants, getMonthRequiredStaff };
