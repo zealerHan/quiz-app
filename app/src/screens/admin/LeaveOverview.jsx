@@ -91,6 +91,31 @@ function typeText(t) {
   return `${fmt(t.used)}/${fmt(t.total)}`;
 }
 
+// 假别简称（2026-11-30 老韩要求：假期多的像韩思成，一行显示「陪15/15 育5/10 年5/5」）
+const TYPE_SHORT = { 年休: '年', 育儿假: '育', 陪产假: '陪', 婚假: '婚', 丧假: '丧', 产假: '产', 病假: '病', 事假: '事' };
+const shortOf = (name) => TYPE_SHORT[name] || (name || '').replace(/假$/, '').slice(0, 1);
+
+// 名字后面的假别明细：简称 + 已休/额度，超额的标红
+// 空额度（total=0）不显示简称，直接显示「已休N」；且已休为 0 的假别整条省略，避免一片 0/0
+function TypeInline({ list }) {
+  const shown = (list || []).filter(t => t.total > 0 || t.used > 0);
+  if (!shown.length) return null;
+  return (
+    <>
+      {shown.map(t => (
+        <span key={t.name} title={`${t.name} ${typeText(t)}`} style={{
+          fontSize: 10.5, padding: '0 4px', borderRadius: 3, whiteSpace: 'nowrap',
+          color: t.over ? '#e8723c' : 'var(--muted)',
+          background: t.over ? 'rgba(232,114,60,0.10)' : 'var(--p-navy-22-a45)',
+          border: `1px solid ${t.over ? 'rgba(232,114,60,0.35)' : 'var(--p-navy-22-a70)'}`,
+        }}>
+          {shortOf(t.name)}{fmt(t.used)}/{fmt(t.total)}{t.over ? '↑' : ''}
+        </span>
+      ))}
+    </>
+  );
+}
+
 // ══════════════════════════════════════════════════════════════════
 // 单人弹窗：各假别额度 + 休假记录时间线 + 备注/补录
 // ══════════════════════════════════════════════════════════════════
@@ -499,7 +524,10 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// 在编人员一行：序号(行号) 姓名 角色 合计 进度条 假别明细
+// 在编人员一行：序号 姓名 假别简称 合计 —— 单行紧凑排列（2026-11-30 老韩要求减高度）
+// 原来是一个人 3 行（名字行 / 进度条 / 假别明细），30 个人要滑很久。
+// 现在压成 1 行，进度条做成姓名下方的 3px 细条，不加高行高。
+// 身份标签（组长/教员）已去掉 —— 在编和车峰本来就是两个区域，分区已表达身份。
 // ══════════════════════════════════════════════════════════════════
 function PersonRow({ p, idx, onOpen }) {
   const pct = p.total > 0 ? Math.min(100, (p.used / p.total) * 100) : 100;
@@ -509,53 +537,48 @@ function PersonRow({ p, idx, onOpen }) {
 
   return (
     <div onClick={onOpen} style={{
-      display: "flex", gap: 8, alignItems: "flex-start",
-      padding: "9px 2px", borderBottom: "1px solid var(--p-navy-22-a30)", cursor: "pointer",
+      position: "relative", display: "flex", alignItems: "center", gap: 6,
+      padding: "7px 2px", borderBottom: "1px solid var(--p-navy-22-a30)", cursor: "pointer",
     }}>
       {/* 序号 = 行号，第一行永远 1 */}
       <div style={{
-        minWidth: 22, height: 22, borderRadius: 5, flexShrink: 0, marginTop: 1,
+        minWidth: 20, height: 20, borderRadius: 5, flexShrink: 0,
         display: "flex", alignItems: "center", justifyContent: "center",
         background: "var(--p-navy-22-a60)", border: "1px solid var(--border)",
-        fontSize: 10.5, color: "var(--muted)", fontWeight: 600,
+        fontSize: 10, color: "var(--muted)", fontWeight: 600,
       }}>{idx + 1}</div>
 
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 5, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 12.5, color: "var(--text)", fontWeight: 600 }}>{p.name}</span>
-          {p.is_leader && <span style={{
-            fontSize: 9, padding: "0 4px", borderRadius: 3,
-            background: "rgba(169,146,247,0.16)", border: "1px solid rgba(169,146,247,0.4)",
-            color: "#a992f7",
-          }}>组长</span>}
-          {p.is_instructor && <span style={{
-            fontSize: 9, padding: "0 4px", borderRadius: 3,
-            background: "rgba(92,194,124,0.14)", border: "1px solid rgba(92,194,124,0.4)",
-            color: "#5cc27c",
-          }}>教员</span>}
-          {p.pending > 0 && <span style={{ fontSize: 9.5, color: "#e8a726" }}>待批{fmt(p.pending)}天</span>}
-          <span style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--text)", whiteSpace: "nowrap" }}>
-            {fmt(p.used)} / {fmt(p.total)}
-            <span style={{ color, fontWeight: 700, marginLeft: 6 }}>
-              {over ? `超${fmt(p.used - p.total)}` : usedUp ? "已用完" : `剩 ${fmt(p.left)}`}
-            </span>
-          </span>
-        </div>
+      <span style={{
+        fontSize: 12.5, color: "var(--text)", fontWeight: 600, flexShrink: 0,
+      }}>{p.name}</span>
 
-        <div style={{ height: 4, background: "var(--p-navy-22-a60)", borderRadius: 2, overflow: "hidden", marginBottom: 5 }}>
-          <div style={{ width: `${pct}%`, height: "100%", background: color, borderRadius: 2 }} />
-        </div>
+      {/* 假别简称紧跟名字，超出的省略（点开看全部） */}
+      <span style={{
+        display: "flex", gap: 3, overflow: "hidden", minWidth: 0, flexShrink: 1,
+      }}>
+        <TypeInline list={p.by_type} />
+      </span>
 
-        {p.by_type?.length > 0 && (
-          <div style={{ fontSize: 10, color: "var(--muted)", lineHeight: 1.7 }}>
-            {p.by_type.map((t, i) => (
-              <span key={t.name} style={{ color: t.over ? "#e8723c" : "var(--muted)" }}>
-                {i > 0 && <span style={{ margin: "0 6px", opacity: 0.4 }}>·</span>}
-                {t.name} {typeText(t)}
-              </span>
-            ))}
-          </div>
-        )}
+      {p.pending > 0 && (
+        <span style={{ fontSize: 9.5, color: "#e8a726", flexShrink: 0 }}>待批{fmt(p.pending)}</span>
+      )}
+
+      <span style={{
+        marginLeft: "auto", fontSize: 11.5, color: "var(--text)",
+        whiteSpace: "nowrap", flexShrink: 0,
+      }}>
+        {fmt(p.used)}/{fmt(p.total)}
+        <span style={{ color, fontWeight: 700, marginLeft: 5 }}>
+          {over ? `超${fmt(p.used - p.total)}` : usedUp ? "已用完" : `剩${fmt(p.left)}`}
+        </span>
+      </span>
+
+      {/* 进度条：贴在本行底部，不额外占高度 */}
+      <div style={{
+        position: "absolute", left: 2, right: 2, bottom: 0, height: 2.5,
+        background: "var(--p-navy-22-a45)", borderRadius: 2, overflow: "hidden",
+      }}>
+        <div style={{ width: `${pct}%`, height: "100%", background: color, borderRadius: 2 }} />
       </div>
     </div>
   );
@@ -572,7 +595,11 @@ function CpRow({ p, idx }) {
     }}>
       <span style={{ minWidth: 16, opacity: 0.65 }}>{idx + 1}</span>
       <span>{p.name}</span>
-      <span style={{ marginLeft: "auto", color: over ? "#e8723c" : "var(--muted)" }}>
+      {/* 与在编行统一：假别简称紧跟名字后面；不换行、超出省略，保持单行 */}
+      <span style={{ display: "flex", gap: 3, overflow: "hidden", minWidth: 0 }}>
+        <TypeInline list={p.by_type} />
+      </span>
+      <span style={{ marginLeft: "auto", color: over ? "#e8723c" : "var(--muted)", whiteSpace: "nowrap" }}>
         {p.total === 0 && p.used > 0
           ? `已休${fmt(p.used)}`
           : `${fmt(p.used)}/${fmt(p.total)}`}
