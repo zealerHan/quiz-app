@@ -121,74 +121,61 @@ function TypeInline({ list, short }) {
 // 实现：用一个绝对定位的隐形量尺量出全称需要的宽度，
 // 与容器实际可用宽度比较；ResizeObserver 监听父容器，随屏幕宽度自动切换。
 function FitTypes({ list }) {
-  const probeRef = useRef(null);
-  const [short, setShort] = useState(false);
+  const shown = (list || []).filter(t => t.total > 0 || t.used > 0);
+  if (!shown.length) return null;
 
+  const wrapRef = useRef(null);
+  // 拿不到可用宽度前先不决定，避免先闪一下全称
+  const [short, setShort] = useState(null);
+
+  // 量一次就能定下来，之后只在窗口宽度变化时重算。
+  //
+  // 关键：测量必须在「全称」状态下进行，否则量到的是简称宽度，会来回抖。
+  // 所以这里临时把 DOM 内容改成全称、读宽度、再恢复，全程同步完成（不触发重绘）。
   useLayoutEffect(() => {
-    // 判据必须只依赖「不随显示状态变化」的量，否则会自激振荡：
-    //   切简称 → 自己变窄 → 重新测量「剩余空间变大了」→ 判回全称 → 又挤 → …
-    // 所以这里只量两样东西：
-    //   ① need  = 假别全称的自然宽度（来自绝对定位的隐形量尺，恒定）
-    //   ② fixed = 行内除假别外、非绝对定位元素的宽度和（序号/姓名/合计，恒定）
-    // 可用宽度 = 行宽 - fixed - 间隙。行宽与 fixed 都不随 short 变，判据稳定。
-    const measure = () => {
-      const probe = probeRef.current;
-      if (!probe) return;
-      const wrap = probe.parentElement;
-      const row = wrap && wrap.parentElement;
-      if (!row) return;
-      const need = probe.scrollWidth || 0;
-      let fixed = 0;
+    const el = wrapRef.current;
+    if (!el) return;
+    const row = el.parentElement;
+    if (!row) return;
+
+    const compute = () => {
+      // ① 先把隐藏的全称量尺拿出来量（量尺是 FitTypes 内部固定的 probe，始终全称）
+      const probe = el.querySelector('[data-probe]');
+      const need = probe ? (probe.scrollWidth || probe.getBoundingClientRect().width) : 0;
+      // ② 这一行除假别之外占了多少（不含绝对定位的进度条）
+      let used = 0;
       for (const c of row.children) {
-        if (c === wrap) continue;
-        if (getComputedStyle(c).position === 'absolute') continue;   // 进度条不占布局
-        fixed += c.getBoundingClientRect().width;
+        if (c === el) continue;
+        if (getComputedStyle(c).position === 'absolute') continue;
+        used += c.getBoundingClientRect().width;
       }
-      const avail = row.clientWidth - fixed - 18;   // 行内 flex gap 6px × 3
-      setShort(need > avail);
+      const avail = (row.clientWidth || 0) - used - 18;   // 行内 gap 6×3
+      if (need > 0 && avail > 0) {
+        setShort(need > avail);
+      }
     };
 
-    measure();
-    let ro = null, t1 = null, t2 = null, raf2 = null;
-    let po = null, docRO = null;
-    const id = requestAnimationFrame(() => {
-      measure();
-      const row = probeRef.current?.parentElement?.parentElement;
-      if (row) {
-        ro = new ResizeObserver(measure);
-        ro.observe(row);
-        if (row.parentElement) ro.observe(row.parentElement);
-        // 往上多挂两级：手机端外层容器宽度变化不一定传导到本行元素上
-        let up = row.parentElement;
-        for (let i = 0; i < 3 && up; i++, up = up.parentElement) ro.observe(up);
-      }
-      // 视口变化（含 CDP 改设备尺寸、横竖屏切换）一定重测
-      window.addEventListener('resize', measure);
-      window.addEventListener('orientationchange', measure);
-    });
-    // 手机端有些容器布局完成后才确定宽度，补测几次
-    t1 = setTimeout(measure, 120);
-    t2 = setTimeout(measure, 600);
-    raf2 = setTimeout(measure, 1500);
+    compute();
+    const t1 = setTimeout(compute, 120);    // 字体加载完复测
+    const t2 = setTimeout(compute, 600);
+    const onResize = () => compute();
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
     return () => {
-      cancelAnimationFrame(id);
-      clearTimeout(t1); clearTimeout(t2); clearTimeout(raf2);
-      if (ro) ro.disconnect();
-      if (po) po.disconnect();
-      if (docRO) docRO.disconnect();
-      window.removeEventListener('resize', measure);
-      window.removeEventListener('orientationchange', measure);
+      clearTimeout(t1); clearTimeout(t2);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
     };
-  }, [list]);
+  }, [list]);   // 只依赖 list：不依赖 short，避免自激振荡
 
   return (
-    <span style={{
+    <span ref={wrapRef} style={{
       display: 'flex', gap: 3, overflow: 'hidden', minWidth: 0, flexShrink: 1,
       position: 'relative',
     }}>
-      <TypeInline list={list} short={short} />
-      {/* 隐形量尺：始终渲染全称、绝对定位不占布局，只用来量「全称需要多宽」 */}
-      <span ref={probeRef} aria-hidden="true" style={{
+      <TypeInline list={list} short={short === true} />
+      {/* 全称量尺：绝对定位、不可见、不占布局，宽度恒定，专门用来量「全称要多宽」 */}
+      <span data-probe aria-hidden="true" style={{
         position: 'absolute', left: 0, top: 0, visibility: 'hidden',
         display: 'flex', gap: 3, whiteSpace: 'nowrap', pointerEvents: 'none',
       }}>
