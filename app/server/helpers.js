@@ -258,6 +258,69 @@ function getTrainingPlanForDate(dateStr) {
   return plan;
 }
 
+// ─── 培训效果确认口径（2026-11-30 老韩定）────────────────────────────
+// 两套状态必须分清，别再混：
+//   · 现场签到确认 = training_attendance.checked_in / instructor_confirmed（到没到现场）
+//   · 培训效果确认 = training_evaluations（这场的项点学没学会）→ 只认这张表算完成度
+// 教员默认完成规则：本场有效教员（instructor_id_override 优先，否则小组默认教员）
+//   给当场「至少1个人」点过效果确认 → 认定教员本人也完成了本场培训。
+// 为什么加「至少1人」条件：防止教员请假没到场、别人代管小组时也白送他完成。
+// 返回 Map<staffId, 确认来源说明>
+function getPlanInstructorCompleted(plan, fullPlan, evalRows) {
+  const out = new Map();
+  const instructorId = fullPlan?.group?.instructor_id || plan.instructor_id_override;
+  if (!instructorId) return out;
+  const iid = String(instructorId);
+  const self = (evalRows || []).find(e => String(e.staff_id) === iid);
+  // 已经有一条「系统认定」记录 → 照样认定完成（记录本身就是认定结果，只是统计端不再重复折一次）
+  if (self && self.source === 'auto_instructor') {
+    out.set(iid, '教员本人（系统认定）');
+    return out;
+  }
+  const others = (evalRows || []).filter(e => String(e.staff_id) !== iid);
+  if (others.length === 0) return out;          // 没给任何人点过 → 不认定
+  out.set(iid, `教员本人（当场已点评${others.length}人）`);
+  return out;
+}
+
+// 某场次的应到人员（已应用换人/延后 override、排除车峰）
+// 教员身份由班组长授权：教员日常协助本组完成培训项点，授课即等于完成了当日培训。
+// 所以「本场有效教员」一定算作本场应到人员——哪怕他不在小组登记表里
+// （张勋/谢安达/韩思成/余建东这 4 位就一直没登记进组，导致完成度统计漏算他们）。
+function getPlanParticipants(plan, fullPlan) {
+  const fixedIds = new Set((fullPlan?.fixedStaff || []).map(f => String(f.staff_id)));
+  let list;
+  if (plan.plan_type === '中旬会') {
+    const all = db.prepare('SELECT tgm.staff_id FROM training_group_members tgm WHERE tgm.is_fixed=0').all();
+    list = [...all.map(m => String(m.staff_id)).filter(id => !fixedIds.has(id)), ...fixedIds];
+  } else {
+    const members = (fullPlan?.group?.members || []).filter(m => !fixedIds.has(String(m.id)));
+    list = [...members.map(m => String(m.id)), ...fixedIds];
+    // 本场有效教员（override 优先）并入应到名单
+    const insId = fullPlan?.group?.instructor_id || plan.instructor_id_override;
+    if (insId) list.push(String(insId));
+  }
+  return [...new Set(list)];
+}
+
+// 当月应培训人头（分母口径，老韩 2026-11-30 定）：
+//   班组在册（排除车峰 is_cp=1）− 班组长（is_leader=1，只授课不参训）= 27 人
+// 注意这跟「某一场次应到人员」(getPlanParticipants) 不是一回事：后者是单场名单。
+// 以前分母只取 training_group_members + training_fixed_members，导致没登记进组的
+// 教员（张勋/谢安达/韩思成/余建东）被漏算，人数显示 23 而不是 27。
+// ⚠ is_exempt 是「日常抽问免答」，跟月度培训无关，绝不能拿来排除培训人员
+//   （董治民 is_exempt=1 但每月都参加培训，误用会把 27 算成 26 —— 2026-11-30 修）。
+function getMonthRequiredStaff(yearMonth) {
+  return db.prepare(`
+    SELECT s.id, COALESCE(s.real_name, s.name) AS name
+    FROM staff s
+    WHERE COALESCE(s.is_cp,0)=0
+      AND COALESCE(s.is_leader,0)=0
+      AND (s.is_tester IS NULL OR s.is_tester=0)
+    ORDER BY s.id
+  `).all().map(r => ({ staff_id: String(r.id), name: r.name }));
+}
+
 // 工作日判断：调休感知（法定节假日一律非工作日；调休上班的周末算工作日）
 function isWorkday(dateStr) {
   const row = db.prepare('SELECT kind FROM workday_calendar WHERE date=?').get(dateStr);
@@ -272,4 +335,4 @@ function getWorkdayCalendar(year) {
   return rows.map(r => ({ ...r, weekday: new Date(r.date + 'T00:00:00').getDay() }));
 }
 
-module.exports = { getShiftInfo, ensureCurrentCycle, getSetting, getCurrentCycle, calcPoints, detectQuestionType, TYPE_LABEL, backfillQuestionTypes, getTrainingPlanForDate, getLeaderRotation, isWorkday, getWorkdayCalendar };
+module.exports = { getShiftInfo, ensureCurrentCycle, getSetting, getCurrentCycle, calcPoints, detectQuestionType, TYPE_LABEL, backfillQuestionTypes, getTrainingPlanForDate, getLeaderRotation, isWorkday, getWorkdayCalendar, getPlanInstructorCompleted, getPlanParticipants, getMonthRequiredStaff };

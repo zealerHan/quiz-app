@@ -4,7 +4,7 @@ const fs = require('fs');
 const multer = require('multer');
 const { db, PHOTO_DIR } = require('../db');
 const { adminAuth, workshopEditAuth, logAdmin } = require('../middleware');
-const { getTrainingPlanForDate, getSetting, getLeaderRotation, isWorkday, getWorkdayCalendar } = require('../helpers');
+const { getTrainingPlanForDate, getSetting, getLeaderRotation, isWorkday, getWorkdayCalendar, getPlanInstructorCompleted, getPlanParticipants, getMonthRequiredStaff } = require('../helpers');
 const { fmtDate, sendGroupPush, getPlanMemberNames, queueMemberNotice, flushMemberNotice } = require('../push');
 const { serverError } = require('../errors');
 
@@ -916,15 +916,49 @@ router.put('/api/workshop/training-plan/:planId/evaluations/:staffId', workshopE
   const staffId = req.params.staffId;
   const { staff_name, comment } = req.body;
   const evaluatedBy = req.headers['x-instructor-id'] || 'admin';
-  db.prepare(`INSERT INTO training_evaluations (plan_id,staff_id,staff_name,comment,evaluated_by,evaluated_at)
-    VALUES (?,?,?,?,?,datetime('now','localtime'))
-    ON CONFLICT(plan_id,staff_id) DO UPDATE SET comment=excluded.comment,evaluated_by=excluded.evaluated_by,evaluated_at=excluded.evaluated_at`)
+  db.prepare(`INSERT INTO training_evaluations (plan_id,staff_id,staff_name,comment,evaluated_by,evaluated_at,source)
+    VALUES (?,?,?,?,?,datetime('now','localtime'),'manual')
+    ON CONFLICT(plan_id,staff_id) DO UPDATE SET comment=excluded.comment,evaluated_by=excluded.evaluated_by,evaluated_at=excluded.evaluated_at,source='manual'`)
     .run(planId, staffId, staff_name || staffId, comment || '', evaluatedBy);
   res.json({ ok: true });
+  // 教员给他人点了效果确认 → 若本月还没给教员本人落过记录，补一条（source=auto_instructor）
+  ensureInstructorSelfRecord(planId).catch(() => {});
   // 异步检查本月培训是否全员完成
   const plan = db.prepare('SELECT year_month FROM monthly_training_plans WHERE id=?').get(planId);
   if (plan?.year_month) checkAndNotifyMonthComplete(plan.year_month).catch(() => {});
 });
+
+// 教员本人默认完成：给至少1个人点过效果确认 → 给教员本人落一条记录
+// 为什么要有这条：主讲人自己是该学的人，但系统里没有"给自己点"的入口，别人的确认列表里也没有他，
+// 于是教员每次都得靠班组长手工补（2026-11 胡斌 11-23 就是漏在这）。source 标 auto_instructor，
+// 与人工点评区分，导出/复查时一眼能看出来是系统认定的。
+// 频次：**每人每月一条**（老韩 2026-11-30 定）。不是"每场一条"——
+//   教员一个月教好几场，若按场落记录会灌进一堆重复行，导出时看着像虚账。
+//   每月首次授课时落一条，记在当月最早那场，后续场次靠统计折算，不再写库。
+async function ensureInstructorSelfRecord(planId) {
+  const plan = db.prepare('SELECT * FROM monthly_training_plans WHERE id=?').get(planId);
+  if (!plan || plan.plan_type === '轮空' || plan.plan_type === '中旬会') return;
+  const full = getTrainingPlanForDate(plan.shift_date);
+  const instructorId = full?.group?.instructor_id || plan.instructor_id_override;
+  if (!instructorId) return;
+  const iid = String(instructorId);
+  const evals = db.prepare('SELECT staff_id, staff_name, source FROM training_evaluations WHERE plan_id=?').all(planId);
+  if (evals.some(e => String(e.staff_id) === iid)) return;   // 本场已有他本人的记录
+  if (evals.filter(e => String(e.staff_id) !== iid).length === 0) return; // 他没确认任何人 → 视为没到场
+  // 本月是否已有该教员的记录（人工或自动）——有就不再重复落
+  const monthHas = db.prepare(`
+    SELECT 1 FROM training_evaluations e
+    JOIN monthly_training_plans p ON p.id = e.plan_id
+    WHERE e.staff_id = ? AND p.year_month = ?
+    LIMIT 1
+  `).get(iid, plan.year_month);
+  if (monthHas) return;
+  const st = db.prepare('SELECT real_name, name FROM staff WHERE id=?').get(iid);
+  db.prepare(`INSERT INTO training_evaluations (plan_id,staff_id,staff_name,comment,evaluated_by,evaluated_at,source)
+    VALUES (?,?,?,?,'system',datetime('now','localtime'),'auto_instructor')
+    ON CONFLICT(plan_id,staff_id) DO NOTHING`)
+    .run(planId, iid, st?.real_name || st?.name || iid, `教员本人：本月首次授课（${plan.shift_date} 已为组员完成培训效果确认）`);
+}
 
 // 检查本月全员培训完成并推送（每月只推一次）
 async function checkAndNotifyMonthComplete(month) {
@@ -947,30 +981,23 @@ async function checkAndNotifyMonthComplete(month) {
     if (completedItems.length === 0) continue;
     const full = getTrainingPlanForDate(p.shift_date);
     if (!full) continue;
-    const fixedIds = new Set((full.fixedStaff||[]).map(f=>String(f.staff_id)));
-    let participants;
-    if (p.plan_type === '中旬会') {
-      const all = db.prepare('SELECT tgm.staff_id FROM training_group_members tgm WHERE tgm.is_fixed=0').all();
-      participants = [...all.map(m=>String(m.staff_id)).filter(id=>!fixedIds.has(id)), ...(full.fixedStaff||[]).map(f=>String(f.staff_id))];
-    } else {
-      const members = (full.group?.members||[]).filter(m=>!fixedIds.has(String(m.id)));
-      participants = [...members.map(m=>String(m.id)), ...(full.fixedStaff||[]).map(f=>String(f.staff_id))];
-    }
-    const evals = db.prepare('SELECT staff_id FROM training_evaluations WHERE plan_id=?').all(p.id);
+    const participants = getPlanParticipants(p, full);
+    const evals = db.prepare('SELECT staff_id, source FROM training_evaluations WHERE plan_id=?').all(p.id);
     const evalSet = new Set(evals.map(e=>String(e.staff_id)));
     for (const sid of participants) {
       if (!evalSet.has(sid)) continue;
       if (!personDone[sid]) personDone[sid] = new Set();
       for (const item of completedItems) personDone[sid].add(item);
     }
+    // 教员本人默认完成（当场给至少1人点过效果确认）
+    for (const [iid] of getPlanInstructorCompleted(p, full, evals)) {
+      if (!personDone[iid]) personDone[iid] = new Set();
+      for (const item of completedItems) personDone[iid].add(item);
+    }
   }
 
-  // 取所有应参加人员（小组成员 + 固定成员，排除 CP）
-  const groupMembers = db.prepare(
-    'SELECT tgm.staff_id FROM training_group_members tgm JOIN staff s ON s.id=tgm.staff_id WHERE tgm.is_fixed=0 AND COALESCE(s.is_cp,0)=0'
-  ).all().map(m=>String(m.staff_id));
-  const fixedMembers = db.prepare('SELECT staff_id FROM training_fixed_members').all().map(f=>String(f.staff_id));
-  const allRequired = [...new Set([...groupMembers, ...fixedMembers])];
+  // 取所有应培训人员：班组在册−车峰−班组长（含没登记进小组的教员）
+  const allRequired = getMonthRequiredStaff(month).map(m => m.staff_id);
 
   if (allRequired.length === 0) return;
 
@@ -1021,11 +1048,14 @@ router.get('/api/workshop/my-status', (req, res) => {
       (p.plan_type === '培训' && p.group_id && p.group_id === myGroupId);
     const att = attMap[p.id] || {};
     const completedItems = JSON.parse(p.completed_items || '[]');
+    // 培训效果确认（不是签到）：我在本场有没有效果确认记录
+    const evaluated = !!db.prepare('SELECT 1 FROM training_evaluations WHERE plan_id=? AND staff_id=?').get(p.id, staff_id);
     return {
       plan_id: p.id, shift_date: p.shift_date, plan_type: p.plan_type, location: p.location,
       relevant,
       checked_in: !!att.checked_in, checkin_time: att.checkin_time || null,
       instructor_confirmed: !!att.instructor_confirmed, confirm_time: att.confirm_time || null,
+      evaluated,
       completed_items: completedItems,
     };
   });

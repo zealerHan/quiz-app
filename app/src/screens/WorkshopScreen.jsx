@@ -321,15 +321,17 @@ function WorkshopScreen({ user, onBack }) {
                 {myRelevant.map(s => {
                   const isPast = s.shift_date < todayStr;
                   const isZhongxun = s.plan_type === '中旬会';
-                  const complete = isZhongxun ? s.checked_in : s.instructor_confirmed;
+                  // 两套状态分开显示：现场签到（到没到） vs 培训效果确认（学会没）→ 完成度只看效果确认
+                  const signed = isZhongxun ? s.checked_in : s.instructor_confirmed;
+                  const complete = signed;
                   const typeLabel = isZhongxun ? '中旬会' : `${s.location} 实操培训`;
                   let statusNode;
                   if (complete) {
-                    statusNode = <span style={{color:'var(--green)',fontWeight:600,fontSize:11}}>已完成 ✅</span>;
+                    statusNode = <span style={{color:'var(--green)',fontWeight:600,fontSize:11}}>效果确认完成 ✅</span>;
                   } else if (isPast) {
-                    statusNode = <span style={{color:'var(--muted)',fontSize:11}}>未确认</span>;
+                    statusNode = <span style={{color:'var(--muted)',fontSize:11}}>效果确认未完成</span>;
                   } else {
-                    statusNode = <span style={{color:'var(--p-amber-53)',fontSize:11}}>待确认</span>;
+                    statusNode = <span style={{color:'var(--p-amber-53)',fontSize:11}}>待效果确认</span>;
                   }
                   return (
                     <div key={s.plan_id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}>
@@ -356,7 +358,7 @@ function WorkshopScreen({ user, onBack }) {
             })()}
           </div>
 
-          {/* 教员确认状态（针对最近一次待完成培训）*/}
+          {/* 现场签到状态（针对最近一次待完成培训）*/}
           {!loading && nextSession && nextSession.plan_type !== '中旬会' && (
             <div style={{padding:'12px 16px',borderBottom:'1px solid var(--border)'}}>
               <div style={{fontSize:11,color:'var(--muted)',marginBottom:8}}>
@@ -366,16 +368,16 @@ function WorkshopScreen({ user, onBack }) {
               </div>
               {nextSession.instructor_confirmed ? (
                 <div style={{padding:'10px',borderRadius:8,border:'1px solid var(--p-green-45-a35)',background:'var(--p-green-45-a07)',color:'var(--green)',fontSize:12,fontWeight:600,textAlign:'center'}}>
-                  ☑ 教员已确认完成
+                  ☑ 现场签到已确认（签到≠培训效果确认，效果确认由教员点评）
                 </div>
               ) : isInstructor ? (
                 <button onClick={()=>doConfirm(nextSession.plan_id, user.staffId)} disabled={confirmingId!=null}
                   style={{width:'100%',padding:'10px',borderRadius:8,border:'none',background:'linear-gradient(135deg,var(--p-purple-28),var(--p-purple-58))',color:'var(--text)',fontSize:12,fontWeight:700,fontFamily:'inherit',cursor:'pointer',opacity:confirmingId?0.6:1}}>
-                  已到现场
+                  本人已到现场（签到）
                 </button>
               ) : (
                 <div style={{padding:'10px',borderRadius:8,border:'1px solid var(--border)',color:'var(--muted)',fontSize:12,textAlign:'center'}}>
-                  等待教员确认
+                  等待现场签到确认
                 </div>
               )}
             </div>

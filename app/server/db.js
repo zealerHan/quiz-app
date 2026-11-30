@@ -237,6 +237,10 @@ try { db.exec("ALTER TABLE monthly_training_plans ADD COLUMN completed_items TEX
 try { db.exec("ALTER TABLE monthly_training_plans ADD COLUMN change_log TEXT"); } catch(e) {}
 try { db.exec("ALTER TABLE monthly_training_plans ADD COLUMN instructor_id_override TEXT"); } catch(e) {}
 
+// 培训效果确认来源（2026-11-30）：manual=教员手点/班组长补录，auto_instructor=系统按
+// 「教员当场给他人点过确认 → 教员本人默认完成」自动认定。区分开才不会污染人工点评数据。
+try { db.exec("ALTER TABLE training_evaluations ADD COLUMN source TEXT DEFAULT 'manual'"); } catch(e) {}
+
 // 工作日日历：法定节假日 + 调休上班日（每年按国务院办公厅通知录一次）
 // 用途：培训计划生成判断"这天是不是工作日"——周末一般轮空，但调休上班的周末要照常排培训；
 //       法定节假日一律轮空。老韩 2026-09-27 反馈：原来只按周六日硬判断，国庆调休（9/20 上班）

@@ -1,4 +1,4 @@
-import{r as k,a as H,j as e,M as O,B as E}from"./index-C2PqSSzD.js";function F({user:y,onBack:W}){var M,_,I,B,N;const[d,$]=k.useState(null),[m,w]=k.useState(""),[u,A]=k.useState(!1);k.useEffect(()=>{H(`/api/me/${y.staffId}`).then($).catch(()=>$({}))},[]);const T=async t=>{var n,o,c,g;if(!(u||m)){A(!0);try{const a=(t.catScores||[]).map(r=>`${r.category}：${r.avg}分`).join("、"),x=(t.weakCats||[]).map(r=>r.category).join("、"),f=(t.trend||[]).map(r=>r.score).join(","),j=`你是一位地铁乘务培训教练。以下是学员${y.name}的答题数据：
+import{r as k,a as H,j as e,M as O,B as E}from"./index-CXohwpfW.js";function F({user:y,onBack:W}){var M,_,I,B,N;const[d,$]=k.useState(null),[m,w]=k.useState(""),[u,A]=k.useState(!1);k.useEffect(()=>{H(`/api/me/${y.staffId}`).then($).catch(()=>$({}))},[]);const T=async t=>{var n,o,c,g;if(!(u||m)){A(!0);try{const a=(t.catScores||[]).map(r=>`${r.category}：${r.avg}分`).join("、"),x=(t.weakCats||[]).map(r=>r.category).join("、"),f=(t.trend||[]).map(r=>r.score).join(","),j=`你是一位地铁乘务培训教练。以下是学员${y.name}的答题数据：
 答题天数：${((n=t.stats)==null?void 0:n.total_days)||0}天，平均分：${((o=t.stats)==null?void 0:o.avg_score)||0}分，连续答题：${t.streak||0}天
 各类题得分：${a||"暂无"}
 薄弱科目：${x||"暂无"}

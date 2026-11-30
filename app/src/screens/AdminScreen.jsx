@@ -467,8 +467,12 @@ function AdminScreen({ onBack }) {
           {monthMemberCompletion&&(()=>{
             const allGroups=monthMemberCompletion.groups||[];
             const fixedMembers=monthMemberCompletion.fixed||[];
+            // 专职教员：不在任何小组登记表里的教员（张勋/谢安达/韩思成/余建东）。
+            // 他们的完成靠「本月授课那场给组员点了效果确认」，所以必须计入人头，
+            // 否则分母只有 23，跟实际应训 27 人对不上（老韩 2026-11-30 定）。
+            const ungrouped=monthMemberCompletion.ungrouped||[];
             // 汇总：所有人的 done/total
-            const allMembers=[...allGroups.flatMap(g=>g.members),...fixedMembers];
+            const allMembers=[...allGroups.flatMap(g=>g.members),...fixedMembers,...ungrouped];
             const totalPeople=allMembers.length;
             const donePeople=allMembers.filter(m=>m.total>0&&m.done>=m.total).length;
             const pct=Math.round((donePeople/Math.max(totalPeople,1))*100);
@@ -550,6 +554,37 @@ function AdminScreen({ onBack }) {
                       </div>
                     ))}
                   </div>
+                  {ungrouped.length>0&&(
+                    <div style={{marginTop:8,background:'var(--p-navy-14-a60)',border:'1px solid var(--p-indigo-85-a20)',borderRadius:8,padding:'8px 10px'}}>
+                      <div style={{fontSize:11,color:'var(--p-indigo-85)',fontWeight:700,marginBottom:6,letterSpacing:0.5}}>专职教员<span style={{color:'var(--muted)',fontWeight:400,marginLeft:4,fontSize:10}}>（不编组，授课即认定完成）</span></div>
+                      <div style={{display:'flex',gap:12,flexWrap:'wrap'}}>
+                        {ungrouped.map(m=>{
+                          const isDone=m.total>0&&m.done>=m.total;
+                          const isNone=m.total===0;
+                          const isZero=m.total>0&&m.done===0;
+                          const scoreCol=isDone?'var(--green)':isNone?'var(--muted)':isZero?'var(--red)':'var(--amber)';
+                          const openMemberModal=()=>{
+                            const monthItems=monthMemberCompletion?.monthItems||[];
+                            const doneMap=new Map((m.doneItems||[]).map(d=>[d.item,d]));
+                            const itemStatuses=monthItems.map(it=>{
+                              const found=doneMap.get(it.item);
+                              if(found) return{item:it.item,trainType:it.trainType,done:true,shift_date:found.shift_date,comment:found.comment||''};
+                              return{item:it.item,trainType:it.trainType,done:false};
+                            });
+                            setMemberEvalModal({id:m.id,name:m.name,itemStatuses});
+                          };
+                          const dates=[...new Set((m.doneItems||[]).map(d=>d.shift_date).filter(Boolean))].sort();
+                          const dateLabel=dates.length>0?dates.map(d=>{const p=d.split('-');return`${parseInt(p[1])}/${parseInt(p[2])}`}).join('·'):'';
+                          return(
+                            <div key={m.id} onClick={openMemberModal} style={{display:'flex',alignItems:'center',gap:4,cursor:'pointer'}}>
+                              <span style={{fontSize:11,color:'var(--muted)'}}>{m.name}{dateLabel&&<span style={{fontSize:11,color:'var(--muted)',marginLeft:3}}>{dateLabel}</span>}</span>
+                              <span style={{fontSize:11,color:scoreCol,fontWeight:700}}>{isNone?'—':`${m.done}/${m.total}`}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                   {fixedMembers.length>0&&(
                     <div style={{marginTop:8,background:'var(--p-navy-14-a60)',border:'1px solid var(--p-indigo-85-a20)',borderRadius:8,padding:'8px 10px'}}>
                       <div style={{fontSize:11,color:'var(--p-indigo-85)',fontWeight:700,marginBottom:6,letterSpacing:0.5}}>固定成员</div>

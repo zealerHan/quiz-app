@@ -254,15 +254,17 @@ function HomeScreen({ user, nav }) {
             {/* 右卡：月度任务 */}
             {(() => {
               const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
+              // 口径：培训效果确认（training_evaluations），不是现场签到。后端 my-status 的
+              // evaluated 字段 = 我这场已有效果确认记录（含系统给教员本人的认定）
               const itemDone = (itemName) => (workshopStatus || []).some(s =>
                 s.relevant &&
                 (s.completed_items || []).includes(itemName) &&
-                (s.plan_type === '中旬会' ? s.checked_in : s.instructor_confirmed)
+                (s.plan_type === '中旬会' ? s.checked_in : (s.evaluated ?? s.instructor_confirmed))
               );
               const myRelevant = (workshopStatus || []).filter(s => s.relevant && s.plan_type !== '轮空');
               // 下次待完成的实操（回段/场/中旬会）
               const upcoming = myRelevant
-                .filter(s => s.shift_date >= today && !(s.plan_type === '中旬会' ? s.checked_in : s.instructor_confirmed))
+                .filter(s => s.shift_date >= today && !(s.plan_type === '中旬会' ? s.checked_in : (s.evaluated ?? s.instructor_confirmed)))
                 .sort((a,b) => a.shift_date < b.shift_date ? -1 : 1);
               const nextOp = upcoming[0] || null;
               const allItemsDone = yearPlanItems && yearPlanItems.length > 0 && yearPlanItems.every(it => itemDone(it.item));

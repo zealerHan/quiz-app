@@ -2,7 +2,7 @@ const express = require('express');
 const { db } = require('../db');
 const { adminAuth, logAdmin } = require('../middleware');
 const { describeUA, clientIp } = require('../loginDevices');
-const { getSetting, getCurrentCycle, calcPoints, backfillQuestionTypes, getTrainingPlanForDate, getShiftInfo } = require('../helpers');
+const { getSetting, getCurrentCycle, calcPoints, detectQuestionType, TYPE_LABEL, backfillQuestionTypes, getTrainingPlanForDate, getShiftInfo, getPlanInstructorCompleted, getPlanParticipants, getMonthRequiredStaff } = require('../helpers');
 
 const router = express.Router();
 
@@ -1165,28 +1165,10 @@ router.get('/api/admin/month-member-completion', adminAuth, (req, res) => {
 
     const full = getTrainingPlanForDate(plan.shift_date);
     if (!full) continue;
-    const fixedIds = new Set((full.fixedStaff||[]).map(f=>String(f.staff_id)));
 
-    let allParticipants;
-    if (plan.plan_type === '中旬会') {
-      // 中旬会：全员参与，取所有小组成员 + 固定成员
-      const allGroupMembers = db.prepare(
-        'SELECT tgm.staff_id FROM training_group_members tgm WHERE tgm.is_fixed=0'
-      ).all();
-      allParticipants = [
-        ...allGroupMembers.map(m=>String(m.staff_id)).filter(id=>!fixedIds.has(id)),
-        ...(full.fixedStaff||[]).map(f=>String(f.staff_id))
-      ];
-    } else {
-      const members = (full.group?.members||[]).filter(m=>!fixedIds.has(String(m.id)));
-      allParticipants = [
-        ...members.map(m=>String(m.id)),
-        ...(full.fixedStaff||[]).map(f=>String(f.staff_id))
-      ];
-    }
-
-    const evals = db.prepare('SELECT staff_id, comment FROM training_evaluations WHERE plan_id=?').all(plan.id);
-    const evalMap = new Map(evals.map(e=>[String(e.staff_id), e.comment||'']));
+    const allParticipants = getPlanParticipants(plan, full);
+    const evals = db.prepare('SELECT staff_id, comment, source FROM training_evaluations WHERE plan_id=?').all(plan.id);
+    const evalMap = new Map(evals.map(e => [String(e.staff_id), e.comment || '']));
     for (const sid of allParticipants) {
       if (evalMap.has(sid)) {
         if (!personDone[sid]) personDone[sid] = new Map();
@@ -1195,6 +1177,15 @@ router.get('/api/admin/month-member-completion', adminAuth, (req, res) => {
           if (!personDone[sid].has(item)) {
             personDone[sid].set(item, { item, shift_date: plan.shift_date, comment: evalMap.get(sid) });
           }
+        }
+      }
+    }
+    // 教员本人默认完成：当场给至少1人点过效果确认 → 视为他本人也完成了本场项点
+    for (const [iid, why] of getPlanInstructorCompleted(plan, full, evals)) {
+      if (!personDone[iid]) personDone[iid] = new Map();
+      for (const item of completedItems) {
+        if (!personDone[iid].has(item)) {
+          personDone[iid].set(item, { item, shift_date: plan.shift_date, comment: why });
         }
       }
     }
@@ -1214,6 +1205,7 @@ router.get('/api/admin/month-member-completion', adminAuth, (req, res) => {
     return { id: String(sid), name, total: totalItems, done: doneItems.length, doneItems };
   };
 
+  const inGroupIds = new Set(groupMembers.map(m => String(m.staff_id)));
   const result = groups.map(g => ({
     id: g.id,
     name: g.name,
@@ -1228,7 +1220,15 @@ router.get('/api/admin/month-member-completion', adminAuth, (req, res) => {
     'SELECT f.staff_id, s.real_name, s.name FROM training_fixed_members f JOIN staff s ON f.staff_id=s.id'
   ).all().map(f => buildMember(f.staff_id, f.real_name || f.name));
 
-  res.json({groups: result, fixed: fixedStaff, totalItems, monthItems});
+  // 本月应培训人头（分母口径）：班组在册−车峰−班组长。
+  // 不在任何小组里的应培训人员（如张勋/谢安达/韩思成/余建东这几位教员）单列「未编组」，
+  // 否则分组列表里看不到他们，人数也对不上（老韩 2026-11-30 指出应为 27 人）。
+  const required = getMonthRequiredStaff(month);
+  const ungrouped = required
+    .filter(r => !inGroupIds.has(r.staff_id) && !fixedStaff.some(f => f.id === r.staff_id))
+    .map(r => buildMember(r.staff_id, r.name));
+
+  res.json({ groups: result, fixed: fixedStaff, ungrouped, totalItems, monthItems, requiredCount: required.length });
 });
 
 router.get('/api/admin/weak-questions', adminAuth, (req, res) => {

@@ -1,5 +1,5 @@
 const { db } = require('./db');
-const { getSetting, getCurrentCycle, calcPoints, getTrainingPlanForDate } = require('./helpers');
+const { getSetting, getCurrentCycle, calcPoints, getTrainingPlanForDate, getPlanInstructorCompleted, getPlanParticipants, getMonthRequiredStaff } = require('./helpers');
 const { sendGroupPush, fmtDate } = require('./push');
 
 // ─── 早班定时推送：12:30 和 16:30 推送教员确认情况 ────────────────────────────
@@ -212,32 +212,23 @@ async function checkMonthEndIncomplete(todayStr) {
     if (completedItems.length === 0) continue;
     const full = getTrainingPlanForDate(p.shift_date);
     if (!full) continue;
-    const fixedIds = new Set((full.fixedStaff||[]).map(f=>String(f.staff_id)));
-    let participants;
-    if (p.plan_type === '中旬会') {
-      const all = db.prepare('SELECT tgm.staff_id FROM training_group_members tgm WHERE tgm.is_fixed=0').all();
-      participants = [...all.map(m=>String(m.staff_id)).filter(id=>!fixedIds.has(id)), ...(full.fixedStaff||[]).map(f=>String(f.staff_id))];
-    } else {
-      const members = (full.group?.members||[]).filter(m=>!fixedIds.has(String(m.id)));
-      participants = [...members.map(m=>String(m.id)), ...(full.fixedStaff||[]).map(f=>String(f.staff_id))];
-    }
-    const evals = db.prepare('SELECT staff_id FROM training_evaluations WHERE plan_id=?').all(p.id);
+    const participants = getPlanParticipants(p, full);
+    const evals = db.prepare('SELECT staff_id, source FROM training_evaluations WHERE plan_id=?').all(p.id);
     const evalSet = new Set(evals.map(e=>String(e.staff_id)));
     for (const sid of participants) {
       if (!evalSet.has(sid)) continue;
       if (!personDone[sid]) personDone[sid] = new Set();
       for (const item of completedItems) personDone[sid].add(item);
     }
+    // 教员本人默认完成（当场给至少1人点过效果确认）
+    for (const [iid] of getPlanInstructorCompleted(p, full, evals)) {
+      if (!personDone[iid]) personDone[iid] = new Set();
+      for (const item of completedItems) personDone[iid].add(item);
+    }
   }
 
-  // 取所有应参加人员
-  const groupMembers = db.prepare(
-    'SELECT tgm.staff_id, COALESCE(s.real_name, s.name) as name FROM training_group_members tgm JOIN staff s ON s.id=tgm.staff_id WHERE tgm.is_fixed=0 AND COALESCE(s.is_cp,0)=0'
-  ).all();
-  const fixedMembers = db.prepare(
-    'SELECT f.staff_id, COALESCE(s.real_name, s.name) as name FROM training_fixed_members f JOIN staff s ON f.staff_id=s.id'
-  ).all();
-  const allRequired = [...new Map([...groupMembers, ...fixedMembers].map(m=>[String(m.staff_id), m])).values()];
+  // 取所有应培训人员：班组在册−车峰−班组长（含没登记进小组的教员，见 getMonthRequiredStaff）
+  const allRequired = getMonthRequiredStaff(month);
 
   const incomplete = allRequired.filter(m => (personDone[String(m.staff_id)]?.size || 0) < totalItems);
   if (incomplete.length === 0) return false; // 全员完成，无需提醒（全员完成通知已由 checkAndNotifyMonthComplete 处理）
