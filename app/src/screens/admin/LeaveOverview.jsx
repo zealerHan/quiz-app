@@ -240,6 +240,30 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
       </div>
     );
   }
+  // BISECT-3：header 之后再加 loading 段 + 额度行 + 记录行
+  if (bisect === "3") {
+    return (
+      <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.7)", zIndex: 100, padding: 20, color: "#fff", overflow: "auto" }}>
+        <div>BISECT-3 · {safe(person.name)} · {safe(year)} · {safe(records.length)}条</div>
+        {loading && <div>loading…</div>}
+        {!loading && lines.length > 0 && (
+          <div>{lines.map((l) => <span key={l.name}>{safe(l.name)} {safe(typeText(l))}</span>)}</div>
+        )}
+        {!loading && records.length === 0 && <div>无相关记录</div>}
+        {!loading && records.map((r) => (
+          <div key={r.id}>
+            <span>{safe(r.leave_type)}</span>
+            <span>{safe(STATUS_LABEL[r.status] || r.status)}</span>
+            {r.source && <span>{safe(SOURCE_LABEL[r.source] || r.source)}</span>}
+            <span>{safe(r.start_date === r.end_date ? r.start_date : r.start_date + " ~ " + r.end_date)}</span>
+            <span>{safe(fmt(r.days))}天</span>
+            {r.relief_note && <div>{safe(r.relief_note)}</div>}
+          </div>
+        ))}
+        BISECT-3 recordlist OK
+      </div>
+    );
+  }
 
   return (
     <div onClick={onClose} style={{
