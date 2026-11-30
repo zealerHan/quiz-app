@@ -28,10 +28,19 @@
 
 import { useState, useEffect } from "react";
 import { apiJson } from "../../shared.jsx";
+import { ErrorBoundary } from "../../ErrorBoundary.jsx";
 
 const fmt = (n) => {
   if (n === null || n === undefined) return "-";
-  const v = Math.round(n * 10) / 10;
+  // 兜底：后端某天若把数字字段返回成对象，Math.round(obj) = NaN，NaN.toFixed 不抛错但会显示 "NaN"。
+  // 这里显式拦一道，避免脏数据把界面搞成一片 NaN。
+  if (typeof n === "object") {
+    if (typeof console !== "undefined") console.warn("[fmt] 期望数字，实际收到对象:", n);
+    return "-";
+  }
+  const num = Number(n);
+  if (!Number.isFinite(num)) return "-";
+  const v = Math.round(num * 10) / 10;
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
 };
 
@@ -51,6 +60,29 @@ const STATUS_LABEL = {
 };
 
 const SOURCE_LABEL = { workshop: "车间表", supplement: "补录", app: "本人申报", edge_test: "测试" };
+
+// ─── 安全渲染（2026-11-30 加）─────────────────────────────────────
+// 为什么要有：React 只接受字符串/数字/null/元素作为子节点，收到对象就抛
+// "Minified React error #31 — Objects are not valid as a React child"，整个页面被
+// ErrorBoundary 接管成白屏。这里统一兜一层：非标量一律转成可读文本，并把原始值
+// 打到 console.warn 留证据，绝不因为一个字段类型不对把整屏带走。
+// 注意：不要用 String(value) 直接兜——对象会变成 "[object Object]"，看着像数据错乱，
+// 分不清是真值还是兜底。这里显式标出来，便于回头修数据源头。
+function safe(v) {
+  if (v === null || v === undefined || v === "") return "";
+  const t = typeof v;
+  if (t === "string" || t === "number" || t === "boolean") return v;
+  if (t === "object") {
+    // 数组给它拼起来，对象转 JSON 摘要——都只用于兜底显示，不参与业务判断
+    if (Array.isArray(v)) {
+      if (typeof console !== "undefined") console.warn("[safe] 数组被直接渲染，已兜底:", v);
+      return v.map(x => (x && typeof x === "object" ? JSON.stringify(x) : String(x))).join("、");
+    }
+    if (typeof console !== "undefined") console.warn("[safe] 对象被直接渲染，已兜底:", v);
+    try { return JSON.stringify(v); } catch { return "[对象]"; }
+  }
+  return String(v);
+}
 
 /** 单假别显示文字（超支带括号、额度0显示已用完，全按 SPEC 口径） */
 function typeText(t) {
@@ -184,7 +216,7 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
         <div style={{ display: "flex", alignItems: "flex-start", marginBottom: 11 }}>
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 15, fontWeight: 700, color: "var(--text)" }}>
-              {person.name}
+              {safe(person.name)}
               {person.is_cp ? <span style={{
                 marginLeft: 6, fontSize: 9.5, padding: "1px 5px", borderRadius: 3,
                 background: "rgba(232,167,38,0.14)", border: "1px solid rgba(232,167,38,0.4)",
@@ -192,7 +224,7 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
               }}>车峰</span> : null}
             </div>
             <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 3 }}>
-              {year} 年 · {records.length} 条记录
+              {safe(year)} 年 · {records.length} 条记录
             </div>
           </div>
           <button onClick={() => setAdding(true)} style={{
@@ -223,7 +255,7 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
                   background: "var(--p-navy-16-a60)",
                   border: `1px solid ${over ? "rgba(232,114,60,0.5)" : "var(--border)"}`,
                   color: over ? "#e8723c" : "var(--text)",
-                }}>{l.name} {typeText(l)}</span>
+                }}>{safe(l.name)} {safe(typeText(l))}</span>
               );
             })}
           </div>
@@ -251,9 +283,9 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
                   fontSize: 10, padding: "1px 6px", borderRadius: 4,
                   background: "rgba(91,155,250,0.16)", border: "1px solid rgba(91,155,250,0.4)",
                   color: "#7ec8f0",
-                }}>{r.leave_type}</span>
+                }}>{safe(r.leave_type)}</span>
                 <span style={{ fontSize: 10, color: "var(--muted)" }}>
-                  {STATUS_LABEL[r.status] || r.status}
+                  {safe(STATUS_LABEL[r.status] || r.status)}
                 </span>
                 {r.source && (
                   <span style={{
@@ -261,11 +293,11 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
                     background: r.source === "supplement" ? "rgba(232,167,38,0.14)" : "transparent",
                     border: `1px solid ${r.source === "supplement" ? "rgba(232,167,38,0.4)" : "var(--border)"}`,
                     color: r.source === "supplement" ? "#e8a726" : "var(--muted)",
-                  }}>{SOURCE_LABEL[r.source] || r.source}</span>
+                  }}>{safe(SOURCE_LABEL[r.source] || r.source)}</span>
                 )}
-                <span style={{ marginLeft: "auto", fontSize: 10.5, color: "var(--muted)" }}>{dateStr}</span>
+                <span style={{ marginLeft: "auto", fontSize: 10.5, color: "var(--muted)" }}>{safe(dateStr)}</span>
                 <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)", minWidth: 34, textAlign: "right" }}>
-                  {fmt(r.days)}天
+                  {safe(fmt(r.days))}天
                 </span>
               </div>
 
@@ -274,7 +306,7 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
                 <div style={{
                   fontSize: 10.5, color: "var(--muted)", lineHeight: 1.6, marginTop: 4,
                   paddingLeft: 8, borderLeft: "2px solid var(--border)",
-                }}>{r.relief_note}</div>
+                }}>{safe(r.relief_note)}</div>
               )}
 
               {/* 备注编辑 */}
@@ -372,7 +404,7 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
                       background: "rgba(232,114,60,0.1)", border: "1px solid rgba(232,114,60,0.4)",
                       fontSize: 10.5, color: "#e8723c", lineHeight: 1.6,
                     }}>
-                      时间冲突：{conflict.leave_type} {conflict.start}~{conflict.end}（{conflict.days}天）<br />
+                      时间冲突：{safe(conflict.leave_type)} {safe(conflict.start)}~{safe(conflict.end)}（{safe(conflict.days)}天）<br />
                       <button onClick={() => saveEdit(true)} disabled={busy} style={{
                         marginTop: 5, padding: "4px 10px", borderRadius: 5, fontSize: 10.5,
                         cursor: "pointer", background: "rgba(232,114,60,0.2)",
@@ -398,7 +430,7 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
           );
         })}
 
-        {err && <div style={{ fontSize: 11, color: "#e8723c", marginTop: 6 }}>{err}</div>}
+        {err && <div style={{ fontSize: 11, color: "#e8723c", marginTop: 6 }}>{safe(err)}</div>}
 
         {/* 补录表单 */}
         {adding ? (
@@ -693,13 +725,17 @@ export default function LeaveOverview({ hdrs }) {
       )}
 
       {detail && (
-        <StaffDetailModal
-          person={detail}
-          year={year}
-          hdrs={hdrs}
-          onClose={() => setDetail(null)}
-          onChanged={load}
-        />
+        // 弹窗自己再包一层边界：即使单人详情渲染出错，也只是弹窗位置提示一下，
+        // 整张「休假」页照常可用（2026-11-30 加，起因是 React #31 把整屏打白）
+        <ErrorBoundary compact title="休假记录弹窗出错了">
+          <StaffDetailModal
+            person={detail}
+            year={year}
+            hdrs={hdrs}
+            onClose={() => setDetail(null)}
+            onChanged={load}
+          />
+        </ErrorBoundary>
       )}
     </div>
   );

@@ -17,6 +17,7 @@ import { useMiscTabs } from "./admin/useMiscTabs.js";
 import { MembersTab, TrainingGroupsSection } from "./admin/MembersParts.jsx";
 import { LeaveTab, DevicesTab, LogsTab } from "./admin/SimpleTabParts.jsx";
 import LeaveOverview from "./admin/LeaveOverview.jsx";
+import { ErrorBoundary } from "../ErrorBoundary.jsx";
 // 概览区弹窗（2026-11-27 Stage 3 从本文件抽出）
 import {
   MemberEvalModal, ResetAnswerModal, MakeupGrantModal, RemediationGrantModal, PlanDetailModal,
@@ -819,7 +820,9 @@ function AdminScreen({ onBack }) {
           </div>
         )}
         {tab==='leave'&&<>
-          <LeaveOverview hdrs={hdrs} members={members}/>
+          <ErrorBoundary compact title="休假板块出错了">
+            <LeaveOverview hdrs={hdrs} members={members}/>
+          </ErrorBoundary>
           <LeaveTab
           weekBatch={weekBatch} weekLoading={weekLoading}
           weekAnchor={weekAnchor} setWeekAnchor={setWeekAnchor}

@@ -81,6 +81,36 @@ export class ErrorBoundary extends React.Component {
 
     const msg = this.state.error?.message || String(this.state.error);
 
+    // 局部兜底模式（2026-11-30）：只占一块，不接管全屏。
+    // 用法：<ErrorBoundary compact title="休假总览">…</ErrorBoundary>
+    // 为什么需要：全站只有最外层一个边界，任何一个小模块渲染崩了都会把整屏换成
+    // 「页面出了点问题」，用户连别的标签页都用不了。局部包一层后，崩的只是那一块。
+    if (this.props.compact) {
+      return (
+        <div style={{
+          background: "var(--card)", border: "1px solid rgba(232,114,60,.45)",
+          borderRadius: 11, padding: "12px 14px", color: "var(--text)",
+          fontSize: 12, lineHeight: 1.7,
+        }}>
+          <div style={{ fontWeight: 700, color: "#e8723c", marginBottom: 4 }}>
+            ⚠ {this.props.title || "这块内容加载出错了"}
+          </div>
+          <div style={{ color: "var(--muted)", fontSize: 11.5 }}>
+            不影响其他功能。可以点下面重试，或稍后刷新页面。
+          </div>
+          <button onClick={this.handleReload} style={{
+            marginTop: 8, padding: "5px 12px", borderRadius: 6, fontSize: 11.5,
+            cursor: "pointer", background: "rgba(91,155,250,.16)",
+            border: "1px solid rgba(91,155,250,.5)", color: "var(--blue)",
+          }}>重试</button>
+          <details style={{ marginTop: 8, fontSize: 10.5, color: "#6f8ba3" }}>
+            <summary style={{ cursor: "pointer" }}>错误详情</summary>
+            <div style={{ marginTop: 4, wordBreak: "break-all" }}>{msg}</div>
+          </details>
+        </div>
+      );
+    }
+
     return (
       <div style={{
         minHeight: "100vh",
