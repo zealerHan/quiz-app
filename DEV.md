@@ -395,3 +395,123 @@ npm run test:fnas     容器内全量（132 用例，含依赖 better-sqlite3 �
 - **`staff` 表没有 `role` 字段**，用 `is_exempt`/`is_tester`/`is_cp`/`on_leave`。写 SQL 时别猜
 - **`answers` 表计数**才能区分「空壳 session」和「真中断」，不能用 `sessions.q_count`（只在交卷时写入）
 - **56 条孤儿 session**：全是 2026-03-20/21 上线初期的测试数据（名字是「啥的」「1234」「1111」），`completed=0`，无业务价值也无引用。留着还原早期状态，不影响性能
+
+## 十四、2026-11-30 休假模块治理
+
+### 14.1 leave.js 拆分前后
+
+| | 拆分前 | 拆分后 |
+|---|---|---|
+| `server/routes/leave.js` | 2517 行 | 20 行（转发层） |
+| `server/leave/common.js` | — | 636 行（公共工具） |
+| `route-apply.js` | — | 637 行（11 路由） |
+| `route-relief.js` | — | 629 行（6 路由） |
+| `route-notify.js` | — | 419 行（4 路由） |
+| `route-quota.js` | — | 394 行（9 路由） |
+| `route-shift.js` | — | 141 行（2 路由） |
+
+`routes/leave.js` 保留为转发层（`module.exports = require('../leave')`），
+**`server/index.js` 的挂载点不用改**。
+
+### 14.2 ⚠ 基准快照必须存持久目录，不能放 /tmp
+
+**这是我实际踩的坑（2026-11-30）。**
+
+`scripts/verify-split.js` 的用法是 `snapshot` 存基准 → 拆分 → `compare` 比对。
+我把基准存在容器内的 `/tmp/baseline.json`，结果**容器一重建（`docker compose up -d`）
+`/tmp` 就清空了**，而那时生产已经是拆分后的版本，**再也生成不出拆分前的基准**。
+
+后果：最后那次「部署后验证」只能改用其他方式（路由数量核对 + 接口实测 + 全量测试），
+**做不到逐字节比对**。
+
+**正确做法**：`data/` 是唯一挂载到宿主机的卷，基准往那儿放：
+
+```bash
+docker exec -w /app peixun node /tmp/vs.js snapshot /app/data/split-baseline.json
+```
+
+比对完记得删掉，别一直留在生产数据目录里。
+
+### 14.3 verify-split.js 自己的 bug：路由要递归展开
+
+**同样实际踩到。** 拆成子 router 之后，父 `router.stack` 里只有 `use()` 挂的中间件，
+真正的路由藏在 `layer.handle.stack` 里。第一版只遍历 `router.stack`，于是报
+「丢失全部 32 个路由」——**差点让我以为代码拆坏了**。
+
+必须递归：
+
+```js
+function flatten(stack) {
+  const out = [];
+  for (const layer of stack || []) {
+    if (layer.route) {
+      for (const m of Object.keys(layer.route.methods || {}))
+        out.push({ method: m.toUpperCase(), path: layer.route.path });
+    } else if (layer.handle && Array.isArray(layer.handle.stack)) {
+      out.push(...flatten(layer.handle.stack));
+    }
+  }
+  return out;
+}
+```
+
+**教训**：验证工具本身也要验证。它报「全丢」的时候，先怀疑工具。
+
+### 14.4 静态扫描测试要跟着拆分改，且必须证明不是空转
+
+`test/leaveTransaction.test.js` 原来是 `readFileSync(routes/leave.js)` 做正则扫描。
+拆分后那文件只剩 20 行转发层 → **7 个用例假失败**。
+
+改成拼接读取 `server/leave/` 下全部文件（`readAllSource()`）。
+
+改完做了反向验证：故意把 `route-apply.js` 里 apply 的事务去掉，测试确实报
+**「apply 里没有事务」**，确认不是因为没有匹配到代码而空绿。
+
+> 这是本项目反复出现的模式：**任何「检查类」代码，都要故意改坏一次证明它会红。**
+> 之前 `hookOrder.test.js` 第一版也是安慰剂（遇未定义变量 `continue` 跳过）。
+
+### 14.5 这轮补的 8 处事务（leave.js）
+
+| 接口 | 原来 | 风险 |
+|---|---|---|
+| `POST /api/leave/apply` | 查重 → 查余额 → INSERT 三步独立 | **最严重**：集中申报时两人同时报 → 同一人两条重叠记录 / 余额扣成负数 |
+| `PATCH /api/leave/:id` | 冲突检测和 UPDATE 分开 | 两个管理员同时改 → 改出重叠 |
+| `POST /api/leave/supplement` | 记录 + admin_logs 分开 | 假补录无日志 / 幽灵日志 |
+| `DELETE /api/leave/:id` | 删除 + admin_logs 分开 | 记录没了查不到谁删的 |
+| `PATCH /api/leave/:id/note` | 更新 + admin_logs 分开 | 同上 |
+| `POST /api/leave/rights` | 查重→INSERT→更新 expires_on→日志，四步 | 权益录两份 → 额度算两遍 |
+| `PATCH/DELETE /api/leave/rights/:id` | 更新 + 日志分开 | 半成功 |
+
+**`relief-done` 是单条 UPDATE，不需要事务，没动。**
+
+### 14.6 ⚠ writeAdminLog 不能吞错
+
+原实现是 `try-catch + console.warn`，注释写「日志失败不影响主流程」。
+**加了事务之后这变成 bug**：事务里 admin_logs 写失败被 catch 吞掉 →
+事务回调正常结束 → 业务数据提交了、日志没了 → **事务等于白加**。
+
+现在改成让异常正常抛出。取舍：`admin_logs` 是审计底线，
+**宁可有记录失败可重来，不要留无法追溯的数据**。
+
+> 通用规则：**事务里调用的任何函数都不能自己 catch 吞错**，
+> 否则回滚信号传不上去。加事务时要顺着调用链查一遍有没有 catch。
+
+### 14.7 拆分的验证手段（下次照做）
+
+```bash
+# 1. 拆分前存基准（⚠ 存 data/ 不是 /tmp）
+docker exec -w /app peixun node /tmp/vs.js snapshot /app/data/split-baseline.json
+
+# 2. 拆分
+
+# 3. 比对：路由清单 + 函数返回值 + 接口响应，三者都要一致
+docker exec -w /app peixun node /tmp/vs.js compare /app/data/split-baseline.json
+
+# 4. 部署后再比一次（用 git 拉下来的版本，不是临时推的）
+
+# 5. 清理基准
+```
+
+比对覆盖三层：**路由清单**（漏了就 404）、**公共函数返回值**（逻辑变了）、
+**接口真实响应**（日期字段归一化后逐字节比）。
+
