@@ -36,18 +36,14 @@ function workshopEditAuth(req, res, next) {
   if (name) { req.adminName = name; return next(); }
   const instructorId = req.headers['x-instructor-id'];
   if (instructorId) {
-    const s = db.prepare('SELECT is_instructor FROM staff WHERE id=?').get(instructorId);
-    if (s?.is_instructor) { req.instructorId = instructorId; return next(); }
-    // 也检查是否在小组中担任教员
+    const s = db.prepare('SELECT is_instructor, is_leader FROM staff WHERE id=?').get(instructorId);
+    // 确认权限只给「教员」或「班组长」这个身份（老韩 2026-11-30 定）。
+    // 普通乘务员不行——哪怕他在当日名单里。
+    // 是否真的在**本次培训名单**内，由保存接口按 planId 逐场校验（这里拿不到 planId）。
     const inGroup = db.prepare('SELECT 1 FROM training_groups WHERE instructor_id=? LIMIT 1').get(instructorId);
-    if (inGroup) { req.instructorId = instructorId; return next(); }
-    // 普通乘务员也能做「培训效果确认」（老韩 2026-11-30 定）：
-    // 当日名单内的人，不管是不是教员，都可以给同场的人点确认。
-    // 是否真的在当日名单里，由具体的保存接口逐场校验 —— 这里只验「是班组在册人员」。
-    const isMember = db.prepare('SELECT 1 FROM staff WHERE id=? AND COALESCE(is_cp,0)=0').get(instructorId);
-    if (isMember) { req.instructorId = instructorId; return next(); }
+    if (s?.is_instructor || s?.is_leader || inGroup) { req.instructorId = instructorId; return next(); }
   }
-  return res.status(401).json({ error: '需要管理员密码或班组人员身份' });
+  return res.status(401).json({ error: '需要管理员密码或教员/班组长身份' });
 }
 const _logStmt = db.prepare("INSERT INTO admin_logs (action, detail, operator) VALUES (?,?,?)");
 function logAdmin(action, detail='', operator='admin') {
