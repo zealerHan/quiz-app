@@ -250,9 +250,7 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
           }}>✕</button>
         </div>
 
-        {loading && <div style={{ textAlign: "center", padding: "22px 0" }}>
-          <div className="spinner" style={{ margin: "0 auto" }} />
-        </div>}
+        {loading && <div style={{ textAlign: "center", padding: "22px 0" }}>BISECT-1 loading</div>}
 
         {/* 各假别额度 */}
         {!loading && lines.length > 0 && (
