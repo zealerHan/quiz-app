@@ -75,6 +75,48 @@ router.get('/api/staff', adminAuth, (req, res) => {
   res.json(db.prepare('SELECT id, real_name, phone_tail, is_exempt, is_tester, COALESCE(is_cp,0) as is_cp, COALESCE(is_leader,0) as is_leader, COALESCE(is_instructor,0) as is_instructor, rotation_order, COALESCE(on_leave,0) as on_leave, created_at FROM staff ORDER BY created_at DESC').all());
 });
 
+// 车峰进出平衡状态（2026-11-30 加）
+// 老韩的规矩：几个进车峰就几个回班组，总人数守恒，所以应培训人数不该变。
+// 操作上却可能「今天出 2 个、明天进 2 个」或某一方拖几天，中间日期若不配平，
+// 月度分母就会多 1 少 1。这个接口把当前平衡状况直接摆出来，不用等发现名单错了才回头查。
+router.get('/api/staff/cp-balance', adminAuth, (req, res) => {
+  const cpList = db.prepare("SELECT id, real_name, name FROM staff WHERE COALESCE(is_cp,0)=1 ORDER BY COALESCE(roster_seq,999)").all();
+  const total = db.prepare('SELECT COUNT(*) n FROM staff').get().n;
+  const cpCount = cpList.length;
+  const activeCount = total - cpCount;                       // 非车峰（在班组）
+  const leaders = db.prepare("SELECT COUNT(*) n FROM staff WHERE COALESCE(is_leader,0)=1 AND COALESCE(is_cp,0)=0").get().n;
+  const required = db.prepare(`
+    SELECT COUNT(*) n FROM staff
+    WHERE COALESCE(is_cp,0)=0 AND COALESCE(is_leader,0)=0 AND COALESCE(is_tester,0)=0
+  `).get().n;                                                 // 应培训人数
+
+  // 按「变更发生的那一天」分组，算出每天进/出各几人
+  // 一天内进≠出就是不平（同一天反复切换已由保存接口合并，不会重复计数）
+  const rows = db.prepare(`
+    SELECT substr(created_at,1,10) d, is_cp, COUNT(*) n
+    FROM staff_cp_history
+    WHERE created_at >= datetime('now','localtime','-180 days')
+    GROUP BY d, is_cp ORDER BY d DESC
+  `).all();
+  const byDay = {};
+  for (const r of rows) {
+    byDay[r.d] = byDay[r.d] || { date: r.d, into_cp: 0, out_cp: 0 };
+    // is_cp=1 是「进车峰」，is_cp=0 是「回车组」
+    if (r.is_cp) byDay[r.d].into_cp += r.n; else byDay[r.d].out_cp += r.n;
+  }
+  const days = Object.values(byDay)
+    .map(x => ({ ...x, balanced: x.into_cp === x.out_cp, delta: x.into_cp - x.out_cp }))
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  const last = days[0] || null;
+
+  res.json({
+    total, cpCount, activeCount, leaders, required,
+    cpList: cpList.map(x => ({ id: x.id, name: x.real_name || x.name })),
+    last,
+    unbalancedDays: days.filter(d => !d.balanced),
+  });
+});
+
 // 单条添加
 router.post('/api/staff', adminAuth, (req, res) => {
   const { id, real_name, phone_tail, is_exempt, is_tester, is_cp, is_leader, is_instructor } = req.body;

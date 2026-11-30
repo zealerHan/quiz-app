@@ -366,6 +366,18 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
   const [editErr,setEditErr]=useState('');
   const [batchSelected,setBatchSelected]=useState(new Set());
   const [batchMode,setBatchMode]=useState(false);
+  // 车峰进出平衡（2026-11-30 加）：老韩的规矩是几个进就几个出、总人数守恒，
+  // 但操作上可能跨天，中间日期若不配平会让当月应培训人数多一少一。
+  // 这里把平衡状况直接摆出来，不用等发现培训名单不对才回头查。
+  const [cpBal, setCpBal] = useState(null);
+  const loadCpBal = () => {
+    // 不直接用下面的 hdrs()：那个 const 在本函数后面定义，这里会踩 TDZ
+    api('/api/staff/cp-balance', { headers: { 'x-admin-password': pwd } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (d) setCpBal(d); })
+      .catch(() => {});
+  };
+  useEffect(() => { loadCpBal(); }, [members]);
   // 班组长轮训弹窗
   const [showRotation, setShowRotation] = useState(false);
   const [rotList, setRotList] = useState([]);   // 编辑副本 [{id,name,on_leave}]
@@ -467,6 +479,38 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
               </div>
             ))}
             <button onClick={openRotation} style={{fontSize:11,padding:'4px 9px',borderRadius:6,border:'1px solid var(--p-amber-50-a40)',background:'var(--p-amber-50-a08)',color:'var(--p-amber-56)',cursor:'pointer',flexShrink:0}}>⚙ 轮训</button>
+          </div>
+        );
+      })()}
+      {/* 车峰进出平衡提示条 */}
+      {cpBal && (() => {
+        const unbalanced = (cpBal.unbalancedDays || []).length > 0;
+        const last = cpBal.last;
+        const ok = last && last.balanced;
+        return (
+          <div style={{
+            margin: '0 12px 8px', padding: '7px 11px', borderRadius: 7,
+            background: unbalanced ? 'var(--p-amber-53-a07)' : 'var(--p-navy-10-a60)',
+            border: `1px solid ${unbalanced ? 'var(--p-amber-47-a50)' : 'var(--border)'}`,
+            fontSize: 11, color: 'var(--muted)', lineHeight: 1.8,
+          }}>
+            <span style={{ color: 'var(--text)', fontWeight: 600 }}>车峰 {cpBal.cpCount} 人</span>
+            <span> · 在班组 {cpBal.activeCount} 人</span>
+            <span> · 班组长 {cpBal.leaders} 人</span>
+            <span> · <span style={{ color: 'var(--text)', fontWeight: 600 }}>应培训 {cpBal.required} 人</span></span>
+            {last && (
+              <span style={{ display: 'block', marginTop: 2 }}>
+                上次变动 {last.date}：进车峰 {last.into_cp} 人 / 回班组 {last.out_cp} 人{' '}
+                <span style={{ color: ok ? 'var(--green)' : '#e8723c', fontWeight: 600 }}>
+                  {ok ? '✓ 已配平' : `⚠ 差 ${Math.abs(last.delta)} 人`}
+                </span>
+              </span>
+            )}
+            {unbalanced && (
+              <span style={{ display: 'block', marginTop: 2, color: '#e8723c' }}>
+                ⚠ 有 {cpBal.unbalancedDays.length} 天的变动进出不配平，当月应培训人数可能偏离。
+              </span>
+            )}
           </div>
         );
       })()}
