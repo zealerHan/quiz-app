@@ -72,23 +72,7 @@ router.post('/api/login', (req, res) => {
 });
 
 router.get('/api/staff', adminAuth, (req, res) => {
-  // roster_seq = 班组编制序号（1-3 班组长，4-41 组员），长期固定、不随人员增减变化。
-  // 人员板块用它做固定编号，让「人数/缺号」能一眼看出来（2026-11-30 老韩要求）。
-  // 同时带上所属小组名，供车峰标签显示「峰·二组」/「峰·未归组」。
-  const rows = db.prepare(`
-    SELECT s.id, s.real_name, s.phone_tail, s.is_exempt, s.is_tester,
-           COALESCE(s.is_cp,0) as is_cp, COALESCE(s.is_leader,0) as is_leader,
-           COALESCE(s.is_instructor,0) as is_instructor, s.rotation_order,
-           COALESCE(s.on_leave,0) as on_leave, s.roster_seq, s.created_at,
-           g.name as group_name,
-           COALESCE(i.name, s.name) as name
-    FROM staff s
-    LEFT JOIN training_group_members tgm ON tgm.staff_id = s.id
-    LEFT JOIN training_groups g ON g.id = tgm.group_id
-    LEFT JOIN staff i ON i.id = s.id
-    ORDER BY COALESCE(s.roster_seq, 999)
-  `).all();
-  res.json(rows);
+  res.json(db.prepare('SELECT id, real_name, phone_tail, is_exempt, is_tester, COALESCE(is_cp,0) as is_cp, COALESCE(is_leader,0) as is_leader, COALESCE(is_instructor,0) as is_instructor, rotation_order, COALESCE(on_leave,0) as on_leave, roster_seq, created_at FROM staff ORDER BY COALESCE(roster_seq,999)').all());
 });
 
 // 车峰进出平衡状态（2026-11-30 加）
