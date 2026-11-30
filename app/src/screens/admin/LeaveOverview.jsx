@@ -127,26 +127,41 @@ function FitTypes({ list }) {
 
   useLayoutEffect(() => {
     const wrap = wrapRef.current, probe = probeRef.current;
-    if (!wrap || !probe) return;
+    const row = wrap && wrap.parentElement;   // 整行 flex 容器
+    if (!wrap || !probe || !row) return;
+
     const measure = () => {
-      const need = probe.scrollWidth || 0;
-      const avail = wrap.clientWidth;
-      // 1px 容差，避免像素取整导致来回抖
-      const shouldShort = need > avail + 1;
+      // 关键：不能用 wrap.clientWidth —— wrap 是 flex 项且会被内容撑开，
+      // clientWidth 恒等于内容宽（实测 189/189、200/200），永远判不出「挤」。
+      // 改成量「这一行还剩多少横向空间给别人」：
+      //   行可用宽 - 行内其他元素（序号/姓名/尾部合计）占的宽 - 已用间隙 = 本组件能用的宽
+      const need = probe.scrollWidth || 0;          // 全称自然宽度
+      const rowW = row.clientWidth;
+      let othersW = 0;
+      for (const child of row.children) {
+        if (child === wrap || child.contains(wrap)) continue;
+        othersW += child.getBoundingClientRect().width;
+      }
+      // 行内 gap（每行 flex gap 6px），本组件之前至少有 3 段间隙
+      const gaps = 6 * 3;
+      const avail = rowW - othersW - gaps;
+      const shouldShort = need > avail;
       setShort(prev => (prev === shouldShort ? prev : shouldShort));
     };
-    // 先在「全称」状态量一次
-    setShort(false);
+
+    setShort(false);   // 先按全称量
+    let ro = null;
     const id = requestAnimationFrame(() => {
       measure();
-      const ro = new ResizeObserver(measure);
-      ro.observe(wrap);
-      if (wrap.parentElement) ro.observe(wrap.parentElement);
-      wrap.__ro = ro;
+      ro = new ResizeObserver(measure);
+      ro.observe(row);
+      if (row.parentElement) ro.observe(row.parentElement);
+      window.addEventListener('resize', measure);
     });
     return () => {
       cancelAnimationFrame(id);
-      if (wrap.__ro) { wrap.__ro.disconnect(); delete wrap.__ro; }
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', measure);
     };
   }, [list]);
 
