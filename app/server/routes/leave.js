@@ -14,149 +14,17 @@ const { sendGroupPush, sendToChannel } = require('../push');
 const fs = require('fs');
 const path = require('path');
 
+// 公共工具（2026-11-30 拆出到 server/leave/common.js）
+const {
+  YEAR, cstNow, cstParts, cstToday, isoWeekKey, addDaysStr, mondayOf,
+  reqStaffId, buildQuota, writeAdminLog,
+} = require('../leave/common');
+
 // 下周休假申报图（钉钉 markdown 嵌图用，需公网可访问）
 const CHART_DIR = path.join(__dirname, '..', '..', 'data', 'leave-charts');
 // 公网地址：钉钉嵌图必须是公网匿名可访问的 URL
 const PUBLIC_BASE = process.env.PUBLIC_URL || 'https://peixun.zealerhan.cn';
 
-const YEAR = new Date().getFullYear();
-
-// ══════════════════════════════════════════════════════════════
-// 北京时间工具（2026-11-25 统一）
-//
-// 为什么需要：容器跑在 UTC，直接 new Date().getHours()/getDay() 取到的是 UTC 值，
-// 比北京时间慢 8 小时。后果：
-//   · 北京时间 00:00-08:00 期间，UTC 还是前一天 → 「本周」算成上一周，日历整周错位
-//   · 17:00 截止判断在 09:00-17:00 全程失效（以为窗口还开着）
-//
-// 踩过的坑：new Date(now.toLocaleString('en-US',{timeZone:'Asia/Shanghai'}))
-//   toLocaleString 产出字符串，再喂给 Date 构造器会按「容器本地时区」重新解析，
-//   等于把上海时间当成 UTC，仍然差 8 小时 —— 看起来"转过了"其实没转。
-//   正解：用 Intl.DateTimeFormat.formatToParts 直接取各字段，拼字符串。
-// ══════════════════════════════════════════════════════════════
-
-/** 北京时间的 'YYYY-MM-DD HH:mm' */
-function cstNow() {
-  return cstParts(new Date());
-}
-
-/** 任意 Date → 北京时间各字段 */
-function cstParts(d) {
-  const p = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Shanghai',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  }).formatToParts(d);
-  const g = (t) => (p.find(x => x.type === t) || {}).value || '00';
-  return {
-    date: `${g('year')}-${g('month')}-${g('day')}`,
-    time: `${g('hour')}:${g('minute')}:${g('second')}`,
-    dt: `${g('year')}-${g('month')}-${g('day')} ${g('hour')}:${g('minute')}`,
-  };
-}
-
-/** 北京时间今天 'YYYY-MM-DD' */
-function cstToday() {
-  return cstParts(new Date()).date;
-}
-
-// ── ISO 周 key（须在使用前定义，函数声明会提升，这里放前面便于阅读）──
-function isoWeekKey(d) {
-  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  const dayNum = t.getUTCDay() || 7;
-  t.setUTCDate(t.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil((((t - yearStart) / 86400000) + 1) / 7);
-  return `${t.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
-}
-
-// ── 内部：算某人某年的额度与已用 ─────────────────────────────
-function buildQuota(staffId, year = YEAR) {
-  const q = db.prepare('SELECT * FROM leave_quota WHERE staff_id=? AND year=?').get(staffId, year);
-  if (!q) return null;
-  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
-
-  // 已休口径（老韩 2026-11-26 统一）：
-  // 批准了就算扣，不管有没有休到 —— 因为批了就是定下来的事，余额不该还留着。
-  //   ① 已发生且已验证/锁版 → 计入 used
-  //   ② 已批准但还没到日期     → 也计入 used，另外单独标在 upcoming（即将休）
-  //   ③ 还在审批中(submitted)  → 不计入 used，标在 pending（待审批）
-  //   ④ 作废/驳回              → 一律不算
-  // 旧口径是「end_date <= 今天才算已休」，导致谢安达
-  // 11-29~12-01 批了、余额却还显示 2.5，跟管理页总览对不上。
-  const rows = db.prepare(
-    `SELECT leave_type, days, status, start_date, end_date
-     FROM leave_records
-     WHERE staff_id=? AND quota_year=? AND status NOT IN ('cancelled','rejected','draft')
-     ORDER BY start_date`
-  ).all(staffId, year);
-
-  const used = {};        // 已批准（含已休完 + 还没休到的）
-  const upcoming = {};    // 其中「还没开始休」的部分
-  const pending = {};     // 待审批
-  const ACTIVE = ['verified','locked','reported','released'];
-  for (const r of rows) {
-    const t = r.leave_type;
-    if (ACTIVE.includes(r.status)) {
-      used[t] = Math.round(((used[t] || 0) + r.days) * 10) / 10;
-      if (r.end_date > today) {   // 还没休完 → 记进即将休
-        upcoming[t] = Math.round(((upcoming[t] || 0) + r.days) * 10) / 10;
-      }
-    } else if (r.status === 'submitted' || r.status === 'cancel_pending') {
-      pending[t] = Math.round(((pending[t] || 0) + r.days) * 10) / 10;
-    }
-  }
-
-  const pack = (type, totalKey) => {
-    const total = q[totalKey] || 0;
-    const u = used[type] || 0;
-    return {
-      total,
-      used: u,
-      left: Math.round((total - u) * 10) / 10,
-      upcoming: upcoming[type] || 0,   // 其中已批未休
-      pending: pending[type] || 0,     // 待审批（不扣）
-    };
-  };
-
-  return {
-    year,
-    annual_total: q.annual_total || 0,
-    annual_used: used['年休'] || 0,
-    marriage_total: q.marriage_total || 0,
-    marriage_used: used['婚假'] || 0,
-    paternity_total: q.paternity_total || 0,
-    paternity_used: used['陪产假'] || 0,
-    parental_total: q.parental_total || 0,
-    parental_used: used['育儿假'] || 0,
-    work_years_note: q.work_years_note || '',
-    // 结构化明细：前端按假别渲染「已休X/剩Y」时直接取这里
-    detail: {
-      年休:   pack('年休', 'annual_total'),
-      婚假:   pack('婚假', 'marriage_total'),
-      陪产假: pack('陪产假', 'paternity_total'),
-      育儿假: pack('育儿假', 'parental_total'),
-    },
-  };
-}
-
-// ── 取请求者工号：只认请求头，不认 query ───────────────────────
-// 工号容错（老韩 2026-11-26）：库存的是补零 5 位（03743），但老前端缓存的
-// localStorage 里可能是旧写法（3743），直接把 3743 丢给 SQL 会查不到人。
-// 所以这里统一按「数字部分 + 补零到5位」归一，匹配不到再退回原值。
-function reqStaffId(req) {
-  const raw = String(req.headers['x-staff-id'] || '').trim();
-  if (!raw) return '';
-  // 已经能在 staff 表里精确查到，直接用
-  if (db.prepare('SELECT 1 FROM staff WHERE id=?').get(raw)) return raw;
-  // 否则尝试归一：去 Y / 去空格 / 只留数字
-  const digits = raw.replace(/^[Yy]/, '').replace(/\s/g, '').replace(/[^0-9]/g, '');
-  if (!digits) return raw;
-  const padded = digits.padStart(5, '0');
-  if (db.prepare('SELECT 1 FROM staff WHERE id=?').get(padded)) return padded;
-  // 工号位数不足 5 位也可能本来就存在（历史数据），退回原值交给下游报错
-  return raw;
-}
 
 // ── 主页卡片用的摘要（必须轻量，主页每次加载都会调）────────────
 router.get('/api/leave/summary', (req, res) => {
@@ -261,14 +129,6 @@ const KIND_DEFAULT = {
   paternity: { total_days: 15, cycle_kind: 'month3',        label: '陪产假' },
   parental:  { total_days: 10, cycle_kind: 'calendar_year', label: '育儿假' },
 };
-
-// leave.js 里没有统一的 logAdmin，现有接口都是直接 INSERT admin_logs，这里保持一致
-function writeAdminLog(action, detail, operator) {
-  try {
-    db.prepare('INSERT INTO admin_logs (action, detail, operator) VALUES (?,?,?)')
-      .run(action, detail, operator || '');
-  } catch (e) { console.warn('[leave] 写日志失败:', e.message); }
-}
 
 // 列出某人的全部权益（带实时计算结果）
 function buildRightsView(staffId, today) {
@@ -1632,23 +1492,6 @@ router.get('/api/shift/range', (req, res) => {
   res.json({ days: rows, leaves });
   } catch (e) { serverError(res, e, 'leave'); }
 });
-
-// ══════════════════════════════════════════════════════════════
-// 周报批清单（管理员用）：汇总下周已批准的休假，一键复制发车场组
-// ══════════════════════════════════════════════════════════════
-
-// 计算某天所在周的周一（周一为一周之始）
-function mondayOf(ds) {
-  const d = new Date(ds + 'T00:00:00');
-  const day = d.getDay() || 7;         // 周日=7
-  d.setDate(d.getDate() - (day - 1));
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-}
-function addDaysStr(ds, n) {
-  const d = new Date(ds + 'T00:00:00');
-  d.setDate(d.getDate() + n);
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-}
 // 一条休假跨周时，归属哪一周：取「天数落在该周最多」的那一周，并列取靠后的。
 // 为什么不用 start_date 所在周：谢安达 11-29(周日)~12-01，start 属于 11-23 那周，
 // 但 11-30/12-01 两天在 11-30 那周，班组长实际是在 11-30 那周安排顶班的。
