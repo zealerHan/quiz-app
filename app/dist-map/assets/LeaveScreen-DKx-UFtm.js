@@ -5,3 +5,4 @@ import{r as l,a as D,j as t,A as Re}from"./index-BScpyllH.js";import{b as Ie,S a
 `)+`
 
 系统里仍按一条完整记录保存，考勤那边会自动拆成两段。`,buttons:[{label:"返回修改",onClick:()=>Z(!1)},{label:"仍然提交",onClick:()=>{Z(!1),ce()},primary:!0}]})]})}export{Pe as default};
+//# sourceMappingURL=LeaveScreen-DKx-UFtm.js.map

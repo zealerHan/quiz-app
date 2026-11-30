@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="theme-color" content="#07101f"/>
+  <title>乘务系统</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚇</text></svg>"/>
+
+  <!-- ── 登录页背景图：提前建连 + 预取 ──────────────────────────────
+       实测（2026-11-28）这张图 116KB，但首字节要 1.26s —— 慢在回源，
+       不在体积。preconnect 省掉 TLS 握手，prefetch 让下载与主 JS 并行。
+       浅色主题（周六）用渐变不用图片，预取了也只是白下几百 ms，不影响渲染。 -->
+  <link rel="preconnect" href="/" crossorigin/>
+  <link rel="prefetch" as="image" href="/img-elevated.webp" type="image/webp"/>
+
+  <!-- ── 字体：不加载 Web 字体，只用系统字体 ────────────────────────
+       2026-11-28 实测后决定去掉 Google Fonts：
+       · Noto Sans SC 的 CSS 有 154KB（比主包 index.js 的 92KB 还大）
+       · 而 woff2 字体文件实测一个都没下载 —— 中文场景下系统字体
+         （iOS 苹方 / Android 思源黑体 / Win 微软雅黑）已经完整覆盖，
+         浏览器认为没有缺字，压根没去取 Web 字体
+       · 也就是说：付了 154KB 的钱，实际一个字形都没用上
+       去掉后字体直接走 var(--font) 里的系统栈，国内秒开、零风险。 -->
+
+  <script>
+  /* ── 一周七套主题轮转（周一 → 周日）────────────────────────────
+     每周按「星期几」自动换一套主题；空字符串 = 默认地铁蓝。
+     · 想临时锁定某套：网址后加 ?theme=shouyi（或 ?theme=default 回地铁蓝）
+     · 想改成随机：把 WEEK[new Date().getDay()] 换成按日期做种子的伪随机
+       （用日期当种子 → 同一天全系统一致，且每天不重样）          */
+  (function(){
+    var COL = { '':'#07101f', 'shouyi':'#1d0908', 'shouyi-deep':'#1d0909', 'bianzhong':'#001417',
+                'fangcao':'#051408', 'light':'#f3f3f3', 'fluent-dark':'#202020' };
+    var WEEK = {
+      1:'',            /* 周一 · 地铁蓝（默认） */
+      2:'shouyi',      /* 周二 · 首义红         */
+      3:'bianzhong',   /* 周三 · 编钟青         */
+      4:'fangcao',     /* 周四 · 芳草绿         */
+      5:'shouyi-deep', /* 周五 · 首义红·深绛    */
+      6:'light',       /* 周六 · Win11 浅色     */
+      0:'fluent-dark'  /* 周日 · Win11 深色     */
+    };
+    var q = (location.search.match(/[?&]theme=([\w-]+)/) || [])[1];
+    var t = q ? (q === 'default' ? '' : q) : (WEEK[new Date().getDay()] || '');
+    if (t) document.documentElement.setAttribute('data-theme', t);
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m && COL[t]) m.setAttribute('content', COL[t]);
+  })();
+  </script>
+  <style>
+    html,body{margin:0;padding:0;overflow:hidden;overscroll-behavior:none;}
+    /* ── 首屏底色：JS 加载完之前先铺一层，避免白屏 ─────────────────
+       和 App 最外层容器 background:var(--p-navy-04) 同色系，
+       JS 接管时不会有颜色跳变。七套主题各对齐。 */
+    html{background:#07101f;}
+    html[data-theme="shouyi"]{background:#1d0908;}
+    html[data-theme="shouyi-deep"]{background:#1d0909;}
+    html[data-theme="bianzhong"]{background:#001417;}
+    html[data-theme="fangcao"]{background:#051408;}
+    html[data-theme="light"]{background:#f3f3f3;}
+    html[data-theme="fluent-dark"]{background:#202020;}
+    #root{min-height:100vh;background:inherit;}
+  </style>
+  <script type="module" crossorigin src="/assets/index-BScpyllH.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-Dx7ESV7i.css">
+</head>
+<body>
+  <div id="root"></div>
+</body>
+</html>

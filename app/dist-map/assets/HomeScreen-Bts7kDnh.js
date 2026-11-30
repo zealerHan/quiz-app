@@ -2,3 +2,4 @@ import{j as t,r as n,a as x,c as De,A as ue}from"./index-BScpyllH.js";import{S a
 请在 ${(se=Y.expiresAt)==null?void 0:se.slice(0,16)} 前完成本套班答题`,buttons:[{label:"稍后再答",onClick:()=>J(!1)},{label:"立即补答",primary:!0,onClick:()=>{J(!1),d("quiz")}}]}),V&&ee&&t.jsx(ue,{icon:"⚠️",title:"复查通知",body:`班组长已授权本次复查
 请在 ${(oe=V.expiresAt)==null?void 0:oe.slice(0,16)} 前完成
 本次复查结果将记录在案`,buttons:[{label:"稍后再答",onClick:()=>Z(!1)},{label:"开始复查",primary:!0,onClick:()=>{Z(!1),d("quiz")}}]}),De,t.jsx("div",{style:{textAlign:"center"},children:t.jsx("button",{onClick:()=>d("admin"),style:{background:"none",border:"none",color:"var(--muted)",fontSize:11,cursor:"pointer",textDecoration:"underline",fontFamily:"var(--font)"},children:"管理员后台"})})]})}export{Ye as default};
+//# sourceMappingURL=HomeScreen-Bts7kDnh.js.map

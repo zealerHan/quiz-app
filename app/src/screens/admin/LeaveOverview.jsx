@@ -69,6 +69,13 @@ const SOURCE_LABEL = { workshop: "车间表", supplement: "补录", app: "本人
 // 注意：不要用 String(value) 直接兜——对象会变成 "[object Object]"，看着像数据错乱，
 // 分不清是真值还是兜底。这里显式标出来，便于回头修数据源头。
 function safe(v) {
+  // 探针：记录每一条被渲染的值，崩溃后可从 window.__safeLog 回看最后一个可疑值
+  if (typeof window !== "undefined") {
+    (window.__safeLog = window.__safeLog || []).push(
+      (typeof v === "object" ? "OBJECT:" + JSON.stringify(v) : typeof v + ":" + String(v)).slice(0, 120)
+    );
+    if (window.__safeLog.length > 300) window.__safeLog.shift();
+  }
   if (v === null || v === undefined || v === "") return "";
   const t = typeof v;
   if (t === "string" || t === "number" || t === "boolean") return v;
@@ -117,8 +124,11 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
   };
   useEffect(load, [person.staff_id, year]);
 
-  const records = data?.records || [];
-  const lines = data?.lines || [];
+  // 强制归一为数组：后端若把 records 返回成对象（如 {items:[...]}），
+  // records.map 会直接抛 "records.map is not a function"，甚至把对象渲染成子节点。
+  const asArr = (v) => (Array.isArray(v) ? v : []);
+  const records = asArr(data?.records);
+  const lines = asArr(data?.lines);
 
   const saveNote = async (recId) => {
     setBusy(true); setErr("");
@@ -224,7 +234,7 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
               }}>车峰</span> : null}
             </div>
             <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 3 }}>
-              {safe(year)} 年 · {records.length} 条记录
+              {safe(year)} 年 · {safe(records.length)} 条记录
             </div>
           </div>
           <button onClick={() => setAdding(true)} style={{

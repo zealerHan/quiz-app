@@ -4,3 +4,4 @@ import{j as e,B as ht,r as s,a as V,b as xe,g as ft,A as ve}from"./index-BScpyll
 AI将按语义理解评分，
 识别文字有偏差不影响得分。`,buttons:[{label:"再想想",onClick:()=>Z(!1)},{label:"提交",onClick:()=>{Z(!1),Je()},primary:!0}]}),st&&e.jsx(ve,{icon:"⚠️",title:"确认返回？",body:`本题尚未完成作答，
 返回将记零分并结束本次答题。`,buttons:[{label:"继续答题",onClick:()=>Se(!1)},{label:"记零分返回",onClick:()=>{Se(!1),ut()},danger:!0}]}),ot&&e.jsx(ve,{icon:"👀",title:`检测到切屏 ${we} 次`,body:"请专注答题，切屏次数已被记录。",buttons:[{label:"我知道了",onClick:()=>$e(!1),primary:!0}]}),Pe&&e.jsx(ve,{icon:"⚠️",title:"交卷未完成",body:Pe,buttons:[{label:"返回首页",onClick:()=>{Ie(null),h==null||h()}},{label:"重试",primary:!0,onClick:async()=>{Ie(null),await Fe()}}]})]})}export{yt as default};
+//# sourceMappingURL=QuizScreen-qzzGSGTv.js.map
