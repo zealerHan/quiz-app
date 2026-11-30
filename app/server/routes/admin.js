@@ -172,8 +172,19 @@ router.put('/api/staff/:id', adminAuth, (req, res) => {
   // 原实现只记新状态（"工号22197 郭文亮"），转车峰和转回班组记出来一模一样，
   // 事后完全无法还原变动方向（2026-11-30 老韩提出要人员变动记录）。
   const before = db.prepare('SELECT * FROM staff WHERE id=?').get(req.params.id);
+  if (!before) return res.status(404).json({ error: '人员不存在' });
+
+  // phone_tail 缺省时保留原值。
+  // 原来无脑写 (phone_tail||'')，前端少传一个字段就把手机尾号清成空
+  // —— 2026-11-30 我自己调接口测车峰切换时踩到，清空了两个人的尾号。
+  const nextTail = (phone_tail === undefined || phone_tail === null)
+    ? (before.phone_tail || '')
+    : (phone_tail || '').toString().trim().slice(-4);
+  // save_cp_history=0 供「修正历史/脚本回填」这类不该算作人事变动的场景使用
+  const trackCpHistory = req.body.save_cp_history !== 0;
+
   db.prepare('UPDATE staff SET name=?, real_name=?, phone_tail=?, is_exempt=?, is_tester=?, is_cp=?, is_leader=?, is_instructor=? WHERE id=?')
-    .run(real_name.trim(), real_name.trim(), (phone_tail||'').toString().trim().slice(-4), is_exempt?1:0, is_tester?1:0, is_cp?1:0, is_leader?1:0, is_instructor?1:0, req.params.id);
+    .run(real_name.trim(), real_name.trim(), nextTail, is_exempt?1:0, is_tester?1:0, is_cp?1:0, is_leader?1:0, is_instructor?1:0, req.params.id);
   // 注意：车峰（is_cp=1）是临时调整跑车方式，**保留组籍**（回岗时间不定，少则一月多则数月），
   // 只做名单过滤、不删 training_group_members，否则回岗还得重新分配小组。
   // 原实现在这里删组籍，与"临时"语义不符，已于 2026-09-27 去掉。
@@ -207,7 +218,7 @@ router.put('/api/staff/:id', adminAuth, (req, res) => {
   // 车峰状态变了 → 自动写一条历史区间，供按「培训当天」判定名单使用。
   // 不写的话，历史月份的培训名单会跟着当前 is_cp 漂移（2026-11-30 的 bug）。
   // 生效日 = 今天（人员调整按月底做，当天起算新状态）。
-  if (before && ((before.is_cp ? 1 : 0) !== (is_cp ? 1 : 0))) {
+  if (trackCpHistory && ((before.is_cp ? 1 : 0) !== (is_cp ? 1 : 0))) {
     const now = new Date();
     const sh = new Date(now.getTime() + 8 * 3600 * 1000); // Asia/Shanghai
     const today = sh.toISOString().slice(0, 10);
