@@ -97,22 +97,73 @@ const shortOf = (name) => TYPE_SHORT[name] || (name || '').replace(/假$/, '').s
 
 // 名字后面的假别明细：简称 + 已休/额度，超额的标红
 // 空额度（total=0）不显示简称，直接显示「已休N」；且已休为 0 的假别整条省略，避免一片 0/0
-function TypeInline({ list }) {
+function TypeInline({ list, short }) {
   const shown = (list || []).filter(t => t.total > 0 || t.used > 0);
   if (!shown.length) return null;
   return (
     <>
       {shown.map(t => (
         <span key={t.name} title={`${t.name} ${typeText(t)}`} style={{
-          fontSize: 10.5, padding: '0 4px', borderRadius: 3, whiteSpace: 'nowrap',
+          fontSize: 10.5, padding: '0 3px', borderRadius: 3, whiteSpace: 'nowrap',
           color: t.over ? '#e8723c' : 'var(--muted)',
           background: t.over ? 'rgba(232,114,60,0.10)' : 'var(--p-navy-22-a45)',
           border: `1px solid ${t.over ? 'rgba(232,114,60,0.35)' : 'var(--p-navy-22-a70)'}`,
         }}>
-          {shortOf(t.name)}{fmt(t.used)}/{fmt(t.total)}{t.over ? '↑' : ''}
+          {short ? shortOf(t.name) : t.name}{fmt(t.used)}/{fmt(t.total)}{t.over ? '↑' : ''}
         </span>
       ))}
     </>
+  );
+}
+
+// 自适应：空间够显示全称（「年休10/10 育儿假4/10」），
+// 只有跟尾部「合计 剩余」挤在一起、放不下时才退回简称（「年10/10 育4/10」）。
+// 实现：用一个绝对定位的隐形量尺量出全称需要的宽度，
+// 与容器实际可用宽度比较；ResizeObserver 监听父容器，随屏幕宽度自动切换。
+function FitTypes({ list }) {
+  const wrapRef = useRef(null);
+  const probeRef = useRef(null);
+  const [short, setShort] = useState(false);
+
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current, probe = probeRef.current;
+    if (!wrap || !probe) return;
+    const measure = () => {
+      const need = probe.scrollWidth || 0;
+      const avail = wrap.clientWidth;
+      // 1px 容差，避免像素取整导致来回抖
+      const shouldShort = need > avail + 1;
+      setShort(prev => (prev === shouldShort ? prev : shouldShort));
+    };
+    // 先在「全称」状态量一次
+    setShort(false);
+    const id = requestAnimationFrame(() => {
+      measure();
+      const ro = new ResizeObserver(measure);
+      ro.observe(wrap);
+      if (wrap.parentElement) ro.observe(wrap.parentElement);
+      wrap.__ro = ro;
+    });
+    return () => {
+      cancelAnimationFrame(id);
+      if (wrap.__ro) { wrap.__ro.disconnect(); delete wrap.__ro; }
+    };
+  }, [list]);
+
+  return (
+    <span ref={wrapRef} style={{
+      display: 'flex', gap: 3, overflow: 'hidden', minWidth: 0, flexShrink: 1,
+      position: 'relative',
+    }}>
+      <TypeInline list={list} short={short} />
+      {/* 隐形量尺：始终渲染全称，绝对定位不占布局，只用来量宽度 */}
+      <span ref={probeRef} aria-hidden="true" style={{
+        position: 'absolute', left: 0, top: 0, visibility: 'hidden',
+        display: 'flex', gap: 3, whiteSpace: 'nowrap', pointerEvents: 'none',
+      }}>
+        <TypeInline list={list} short={false} />
+      </span>
+    </span>
   );
 }
 
