@@ -574,14 +574,13 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
           return <div style={{padding:'20px',textAlign:'center',color:'var(--muted)',fontSize:13}}>暂无人员，请添加</div>;
         }
 
-        // 标签：统一 10.5px、4px 圆角、细描边，居中排布
-        const Tag = ({label, color, solid}) => (
+        // 标签：统一 10px、4px 圆角、细描边，居中排布
+        // 字号刻意压小到 10px、内边距 1px 4px：4 列布局在 390px 手机上一个格子只有约 90px 宽，
+        // 三个标签（如 组长+教员+测）用 10.5px 会换行，把前几格撑得比后面高一截（实测 86 vs 60）。
+        const Tag = ({label, color}) => (
           <span style={{
-            fontSize: 10.5, lineHeight: 1.5, padding: '1px 5px', borderRadius: 4,
-            color, border: `1px solid ${solid ? color : 'currentColor'}`,
-            opacity: solid ? 1 : 0.85, whiteSpace: 'nowrap',
-            background: solid ? 'transparent' : 'rgba(255,255,255,0.03)',
-            borderColor: color,
+            fontSize: 10, lineHeight: 1.4, padding: '0 4px', borderRadius: 4,
+            color, border: `1px solid ${color}`, opacity: 0.9, whiteSpace: 'nowrap',
           }}>{label}</span>
         );
 
@@ -591,7 +590,7 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
             return (
               <div key={'empty_'+seq} style={{
                 display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center',
-                gap: 1, padding: '6px 4px', borderRadius: 6, minHeight: 58,
+                gap: 1, padding: '6px 4px', borderRadius: 6, height: 66, boxSizing:'border-box',
                 background: 'transparent', border: '1px dashed var(--p-navy-22-a80)',
                 color: 'var(--p-slate-30)', fontSize: 11,
               }} title={`编号 ${seq} 空缺`}>
@@ -625,8 +624,10 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
               title={`${m.real_name||m.id}${m.phone_tail?' · 尾号'+m.phone_tail:''}`}
               style={{
                 display:'flex', flexDirection:'column', alignItems:'center', gap:2,
-                padding:'5px 4px 6px', background:bg, border:`1px solid ${border}`,
-                borderRadius:6, minWidth:0, cursor:'pointer', position:'relative', minHeight:58,
+                padding:'5px 3px 6px', background:bg, border:`1px solid ${border}`,
+                borderRadius:6, minWidth:0, cursor:'pointer', position:'relative',
+                // 固定高度：标签万一换行也不会把格子撑高，整片网格始终齐平
+                height: 66, boxSizing:'border-box', overflow:'hidden',
               }}>
               {batchMode && <input type="checkbox" checked={sel} onChange={()=>toggleSelect(m.id)}
                 onClick={e=>e.stopPropagation()}
