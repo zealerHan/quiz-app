@@ -121,41 +121,40 @@ function TypeInline({ list, short }) {
 // 实现：用一个绝对定位的隐形量尺量出全称需要的宽度，
 // 与容器实际可用宽度比较；ResizeObserver 监听父容器，随屏幕宽度自动切换。
 function FitTypes({ list }) {
-  const wrapRef = useRef(null);
   const probeRef = useRef(null);
   const [short, setShort] = useState(false);
 
   useLayoutEffect(() => {
-    const wrap = wrapRef.current, probe = probeRef.current;
-    const row = wrap && wrap.parentElement;   // 整行 flex 容器
-    if (!wrap || !probe || !row) return;
-
+    // 判定依据：整行「除掉假别之外」还剩多少宽度。
+    // 不能用自身宽度（会被内容撑开，也有自激问题），所以量整行 + 除我之外的元素。
+    // 关键是：这些量在 short 切换前后【不变】，所以不会自激振荡。
     const measure = () => {
-      // 关键：不能用 wrap.clientWidth —— wrap 是 flex 项且会被内容撑开，
-      // clientWidth 恒等于内容宽（实测 189/189、200/200），永远判不出「挤」。
-      // 改成量「这一行还剩多少横向空间给别人」：
-      //   行可用宽 - 行内其他元素（序号/姓名/尾部合计）占的宽 - 已用间隙 = 本组件能用的宽
-      const need = probe.scrollWidth || 0;          // 全称自然宽度
-      const rowW = row.clientWidth;
+      const probe = probeRef.current;
+      if (!probe) return;
+      const wrap = probe.parentElement;
+      const row = wrap && wrap.parentElement;
+      if (!row) return;
+      const need = probe.scrollWidth || 0;
       let othersW = 0;
-      for (const child of row.children) {
-        if (child === wrap || child.contains(wrap)) continue;
-        othersW += child.getBoundingClientRect().width;
+      for (const c of row.children) {
+        if (c === wrap) continue;              // 跳过假别容器本身
+        othersW += c.getBoundingClientRect().width;
       }
-      // 行内 gap（每行 flex gap 6px），本组件之前至少有 3 段间隙
-      const gaps = 6 * 3;
-      const avail = rowW - othersW - gaps;
-      const shouldShort = need > avail;
-      setShort(prev => (prev === shouldShort ? prev : shouldShort));
+      // 行内 flex gap 6px：序号/姓名/假别/待批/合计之间
+      const avail = row.clientWidth - othersW - 18;
+      setShort(need > avail);
     };
 
-    setShort(false);   // 先按全称量
+    measure();
     let ro = null;
     const id = requestAnimationFrame(() => {
       measure();
-      ro = new ResizeObserver(measure);
-      ro.observe(row);
-      if (row.parentElement) ro.observe(row.parentElement);
+      const row = probeRef.current?.parentElement?.parentElement;
+      if (row) {
+        ro = new ResizeObserver(measure);
+        ro.observe(row);
+        if (row.parentElement) ro.observe(row.parentElement);
+      }
       window.addEventListener('resize', measure);
     });
     return () => {
@@ -166,12 +165,13 @@ function FitTypes({ list }) {
   }, [list]);
 
   return (
-    <span ref={wrapRef} style={{
+    <span style={{
       display: 'flex', gap: 3, overflow: 'hidden', minWidth: 0, flexShrink: 1,
       position: 'relative',
     }}>
       <TypeInline list={list} short={short} />
-      {/* 隐形量尺：始终渲染全称，绝对定位不占布局，只用来量宽度 */}
+      {/* 隐形量尺：始终渲染全称、绝对定位不占布局，只用来量「全称需要多宽」。
+          它不参与行内宽度计算，所以不会影响上面 othersW 的测量。 */}
       <span ref={probeRef} aria-hidden="true" style={{
         position: 'absolute', left: 0, top: 0, visibility: 'hidden',
         display: 'flex', gap: 3, whiteSpace: 'nowrap', pointerEvents: 'none',
