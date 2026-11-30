@@ -219,6 +219,27 @@ function StaffDetailModal({ person, year, hdrs, onClose, onChanged }) {
       BISECT-1 纯容器 OK · {safe(person.name)}
     </div>;
   }
+  // BISECT-2：只渲染 header（名字 + 车峰标记 + 年份/条数 + 两个按钮）
+  if (bisect === "2") {
+    return (
+      <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.7)", zIndex: 100, padding: 20, color: "#fff" }}>
+        <div style={{ display: "flex", alignItems: "flex-start", marginBottom: 11 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 15, fontWeight: 700 }}>
+              {safe(person.name)}
+              {(person.is_cp === true || person.is_cp === 1) ? <span>车峰</span> : null}
+            </div>
+            <div style={{ fontSize: 10.5 }}>
+              {safe(year)} 年 · {safe(records.length)} 条记录
+            </div>
+          </div>
+          <button onClick={() => setAdding(true)}>＋补录</button>
+          <button onClick={onClose}>✕</button>
+        </div>
+        BISECT-2 header OK
+      </div>
+    );
+  }
 
   return (
     <div onClick={onClose} style={{
