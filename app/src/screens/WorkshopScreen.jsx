@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { api, apiJson, Chip } from "../shared.jsx";
+import usePhotoAlbum, { compressImage } from "./workshop/usePhotoAlbum.js";
+import PhotoLightbox from "./workshop/PhotoLightbox.jsx";
 
 // ─── WorkshopScreen ───────────────────────────────────────────────────────────
 function WorkshopScreen({ user, onBack }) {
@@ -44,18 +46,9 @@ function WorkshopScreen({ user, onBack }) {
   const [wsExportMonths, setWsExportMonths] = useState([]);
 
   // 照片相册
-  const [photoAlbum, setPhotoAlbum] = useState(null); // null | {photos:[],loading:false}
-  const [lightbox, setLightbox] = useState(null); // null | {photos:[],index:number}
-  const [albumWatermark, setAlbumWatermark] = useState(true);
-  const [albumLocation, setAlbumLocation] = useState('');
-  const [albumLocLoading, setAlbumLocLoading] = useState(false);
-  const [albumDate, setAlbumDate] = useState(() => new Date().toLocaleDateString('sv-SE', {timeZone:'Asia/Shanghai'}));
-  const albumFileRef = useRef(null);
-  const albumCameraRef = useRef(null);
+
   // 后台上传队列
-  const [uploadQueue, setUploadQueue] = useState([]); // [{id, planId, filename, status:'uploading'|'done'|'error'}]
   // 现场记录弹窗
-  const [photoModal, setPhotoModal] = useState(null);
   // {planId, photos:[]}
   // 确认点评弹窗
   const [evalModal, setEvalModal] = useState(null);
@@ -75,6 +68,19 @@ function WorkshopScreen({ user, onBack }) {
   const [retroMode, setRetroMode] = useState(false); // 修改/补录模式：已过日期卡片全展开可点击
 
   const isInstructor = !!(user?.isInstructor);
+
+  // ─ 2026-11-29：照片相关的 9 个 state + 6 个函数抽到 usePhotoAlbum ─
+  // 必须放在 plan/adminPwd/user 之后调用，hook 内部要用它们。
+  const photo = usePhotoAlbum({ plan, adminPwd, user });
+  // 解构铺平，保持 JSX 里 photoAlbum / lightbox / ... 的原有写法不变
+  const {
+    photoAlbum, lightbox, photoModal, uploadQueue,
+    albumWatermark, albumLocation, albumLocLoading, albumDate,
+    setPhotoAlbum, setLightbox, setPhotoModal, setUploadQueue,
+    setAlbumWatermark, setAlbumLocation, setAlbumLocLoading, setAlbumDate,
+    albumFileRef, albumCameraRef,
+    albumUploadFile, albumGeolocate,
+  } = photo;
   const hasEditPerm = !!(adminPwd || isInstructor); // 有权限（不管当前是否在编辑模式）
   const canEdit = hasEditPerm && wsEditMode;         // 实际可编辑
 
@@ -208,168 +214,19 @@ function WorkshopScreen({ user, onBack }) {
     load(month);
   };
 
-  // 客户端压缩图片：Canvas 缩放到 maxW，输出 JPEG blob
-  const compressImage = (file, maxW=800, quality=0.62) => new Promise((resolve) => {
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      const scale = Math.min(1, maxW / img.width);
-      const w = Math.round(img.width * scale);
-      const h = Math.round(img.height * scale);
-      const canvas = document.createElement('canvas');
-      canvas.width = w; canvas.height = h;
-      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-      URL.revokeObjectURL(url);
-      canvas.toBlob(blob => resolve(blob || file), 'image/jpeg', quality);
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
-    img.src = url;
-  });
 
-  // 给图片打水印（Canvas），返回 Blob
-  const addWatermark = (file, locationText, customDate) => new Promise(resolve => {
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0);
-      URL.revokeObjectURL(url);
-      // 水印文字：用选定日期 + 当前时间
-      const now = new Date();
-      const pad = n => String(n).padStart(2,'0');
-      const datePart = customDate
-        ? customDate.replace(/-/g, '.') // "2026-04-15" → "2026.04.15"
-        : `${now.getFullYear()}.${pad(now.getMonth()+1)}.${pad(now.getDate())}`;
-      const dateStr = `${datePart}，${pad(now.getHours())}:${pad(now.getMinutes())}`;
-      const locStr = `地点：${locationText||'未知地点'}`;
-      const lines = [dateStr, locStr];
-      const fontSize = Math.max(16, Math.round(canvas.width * 0.026));
-      ctx.font = `bold ${fontSize}px sans-serif`;
-      ctx.textBaseline = 'bottom';
-      const padding = Math.round(fontSize * 0.5);
-      const lineH = Math.round(fontSize * 1.4);
-      const maxW = lines.reduce((m,l)=>Math.max(m,ctx.measureText(l).width),0);
-      const boxW = maxW + padding * 2;
-      const boxH = lines.length * lineH + padding;
-      // 左下角
-      const x = padding;
-      const y = canvas.height - boxH - padding;
-      // 半透明背景（更透明）
-      ctx.fillStyle = 'rgba(0,0,0,0.32)';   // Canvas 不支持 CSS 变量，必须用标准颜色值
-      ctx.beginPath();
-      // roundRect 需 Chrome 99+，钉钉内置 webview 版本不可控，缺少时退化为直角矩形
-      if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(x - 2, y - 2, boxW + 4, boxH + 4, 6);
-      } else {
-        ctx.rect(x - 2, y - 2, boxW + 4, boxH + 4);
-      }
-      ctx.fill();
-      // 白色文字
-      lines.forEach((line, i) => {
-        ctx.fillStyle = '#ffffff';             // 同上，原意白字
-        ctx.fillText(line, x + padding, y + padding + (i + 1) * lineH);
-      });
-      // toBlob 可能返回 null（内存不足等），此时回退原图，避免上传空文件
-      try {
-        canvas.toBlob(blob => resolve(blob || file), 'image/jpeg', 0.88);
-      } catch (e) {
-        resolve(file);
-      }
-    };
-    img.onerror = () => resolve(file);
-    img.src = url;
-  });
 
-  // 相册拍照/导入上传
-  const albumUploadFile = async (file) => {
-    const targetDate = albumDate;
-    // 找选定日期的计划，找不到就找最近日期（允许后补）
-    let planId = null;
-    if (plan?.plans) {
-      const exact = plan.plans.find(p => p.shift_date === targetDate && p.plan_type !== '轮空');
-      if (exact) planId = exact.id;
-      if (!planId) {
-        // 找日期最接近的计划
-        const valid = plan.plans.filter(p=>p.plan_type!=='轮空').sort((a,b)=>
-          Math.abs(new Date(a.shift_date)-new Date(targetDate)) - Math.abs(new Date(b.shift_date)-new Date(targetDate))
-        );
-        if (valid.length) planId = valid[0].id;
-      }
-    }
-    if (!planId) { alert('未找到可关联的培训计划'); return; }
-    let uploadFile = file;
-    if (albumWatermark) {
-      const locText = albumLocation || locationRef.current || '未知地点';
-      // 先压缩再打水印，避免在原始大图上操作
-      const compressed = await compressImage(file);
-      const watermarked = await addWatermark(compressed, locText, targetDate);
-      uploadFile = new File([watermarked], file.name||'photo.jpg', {type:'image/jpeg'});
-      // 已经压缩过，直接上传（跳过 uploadPhoto 内部的二次压缩）
-      const qid = Date.now();
-      const name = uploadFile.name;
-      setUploadQueue(q => [...q, {id:qid, planId, filename:name, status:'uploading'}]);
-      (async () => {
-        try {
-          const fd = new FormData();
-          fd.append('photo', uploadFile, name);
-          const headers = {};
-          if (adminPwd) headers['x-admin-password'] = adminPwd;
-          if (isInstructor && !adminPwd) headers['x-instructor-id'] = String(user.staffId);
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 30000);
-          let r = null;
-          try {
-            const resp = await fetch(`/api/workshop/training-plan/${planId}/photos`, {method:'POST',headers,body:fd,signal:controller.signal});
-            r = await resp.json();
-          } finally { clearTimeout(timer); }
-          if (r?.ok) {
-            setUploadQueue(q => q.map(x => x.id===qid ? {...x,status:'done', serverFilename:r.filename} : x));
-            const photos = await apiJson('/api/workshop/photos').catch(()=>[]);
-            setPhotoAlbum(prev => prev ? {...prev, photos: Array.isArray(photos)?photos:[]} : prev);
-            setTimeout(() => setUploadQueue(q => q.filter(x => x.id!==qid)), 3000);
-          } else {
-            setUploadQueue(q => q.map(x => x.id===qid ? {...x,status:'error'} : x));
-          }
-        } catch(e) {
-          setUploadQueue(q => q.map(x => x.id===qid ? {...x,status:'error'} : x));
-        }
-      })();
-      return;
-    }
-    await uploadPhoto(uploadFile, planId);
-    // 刷新相册
-    const photos = await apiJson('/api/workshop/photos').catch(()=>[]);
-    setPhotoAlbum(prev => prev ? {...prev, photos: Array.isArray(photos)?photos:[]} : prev);
-  };
 
-  // 定位
-  const albumGeolocate = () => {
-    if (!navigator.geolocation) return;
-    setAlbumLocLoading(true);
-    navigator.geolocation.getCurrentPosition(pos => {
-      setAlbumLocLoading(false);
-      // 简单按经纬度判断两个地点
-      // 工人村车辆段：约 114.30, 30.52；青菱车场：约 114.20, 30.46（示意值，实际靠用户手动修正）
-      const {latitude: lat, longitude: lng} = pos.coords;
-      // 计算到两点的距离
-      const dist = (a,b,c,d) => Math.sqrt((a-c)**2+(b-d)**2);
-      const dGongren = dist(lat,lng,30.52,114.30);
-      const dQingling = dist(lat,lng,30.46,114.20);
-      setAlbumLocation(dGongren < dQingling ? '工人村车辆段' : '青菱车场');
-    }, () => setAlbumLocLoading(false), {timeout:8000});
-  };
 
-  const locationRef = useRef('');
-  useEffect(()=>{ locationRef.current = albumLocation; }, [albumLocation]);
-
-  // 后台上传（压缩后），不阻塞 UI，完成后刷新 photoModal
+  /**
+   * 单个计划的照片上传（photoModal 里「拍照 / 导入」用）
+   * 与 usePhotoAlbum 的 uploadBlob 区别：这里要压缩，那边调用方已处理好 blob
+   * 注意 qid 只生成一次 —— 不要写两处 Date.now()，否则进度条永远匹配不上
+   */
   const uploadPhoto = async (file, planId) => {
     const qid = Date.now();
     const name = file.name || 'photo.jpg';
-    setUploadQueue(q => [...q, {id:qid, planId, filename:name, status:'uploading'}]);
+    setUploadQueue(q => [...q, { id: qid, planId, filename: name, status: 'uploading' }]);
     // 异步在后台执行，不 await，让 UI 立即响应
     (async () => {
       try {
@@ -2161,36 +2018,7 @@ function WorkshopScreen({ user, onBack }) {
       })()}
 
       {/* 全屏灯箱 */}
-      {lightbox && (() => {
-        const ph = lightbox.photos[lightbox.index];
-        const total = lightbox.photos.length;
-        const goPrev = e => { e.stopPropagation(); setLightbox(l=>({...l,index:(l.index-1+total)%total})); };
-        const goNext = e => { e.stopPropagation(); setLightbox(l=>({...l,index:(l.index+1)%total})); };
-        return (
-          <div style={{position:'fixed',inset:0,background:'var(--p-black-00-a97)',zIndex:300,display:'flex',flexDirection:'column'}} onClick={()=>setLightbox(null)}>
-            {/* 顶栏 */}
-            <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'10px 14px',flexShrink:0}} onClick={e=>e.stopPropagation()}>
-              <div style={{color:'var(--muted)',fontSize:12}}>{lightbox.index+1} / {total}</div>
-              <a href={ph.url} download={ph.filename}
-                style={{fontSize:11,padding:'5px 12px',borderRadius:6,border:'1px solid var(--p-blue-60-a50)',background:'var(--p-blue-60-a12)',color:'var(--p-blue-68)',textDecoration:'none',fontWeight:600}}
-                onClick={e=>e.stopPropagation()}>
-                ⬇ 下载
-              </a>
-              <button onClick={()=>setLightbox(null)} style={{background:'none',border:'none',color:'var(--muted)',fontSize:22,cursor:'pointer',padding:0}}>×</button>
-            </div>
-            {/* 图片区 */}
-            <div style={{flex:1,display:'flex',alignItems:'center',justifyContent:'center',position:'relative',overflow:'hidden'}} onClick={e=>e.stopPropagation()}>
-              {total>1 && <button onClick={goPrev} style={{position:'absolute',left:8,zIndex:1,background:'var(--p-black-00-a50)',border:'1px solid var(--border)',borderRadius:'50%',width:36,height:36,color:'var(--text)',fontSize:18,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}>‹</button>}
-              <img src={ph.url} alt="" style={{maxWidth:'100%',maxHeight:'100%',objectFit:'contain',borderRadius:4}}/>
-              {total>1 && <button onClick={goNext} style={{position:'absolute',right:8,zIndex:1,background:'var(--p-black-00-a50)',border:'1px solid var(--border)',borderRadius:'50%',width:36,height:36,color:'var(--text)',fontSize:18,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}>›</button>}
-            </div>
-            {/* 底部信息 */}
-            <div style={{padding:'8px 14px',color:'var(--muted)',fontSize:11,textAlign:'center',flexShrink:0}} onClick={e=>e.stopPropagation()}>
-              {ph.plan_date} {ph.plan_type && `· ${ph.plan_type}`} {ph.group_name && `· ${ph.group_name}`}
-            </div>
-          </div>
-        );
-      })()}
+      <PhotoLightbox lightbox={lightbox} setLightbox={setLightbox} />
 
       {/* 后台上传进度浮动提示 */}
       {uploadQueue.length > 0 && (
