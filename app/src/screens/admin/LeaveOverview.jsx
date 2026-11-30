@@ -149,7 +149,8 @@ function FitTypes({ list }) {
     };
 
     measure();
-    let ro = null, t1 = null, t2 = null;
+    let ro = null, t1 = null, t2 = null, raf2 = null;
+    let po = null, docRO = null;
     const id = requestAnimationFrame(() => {
       measure();
       const row = probeRef.current?.parentElement?.parentElement;
@@ -157,17 +158,26 @@ function FitTypes({ list }) {
         ro = new ResizeObserver(measure);
         ro.observe(row);
         if (row.parentElement) ro.observe(row.parentElement);
+        // 往上多挂两级：手机端外层容器宽度变化不一定传导到本行元素上
+        let up = row.parentElement;
+        for (let i = 0; i < 3 && up; i++, up = up.parentElement) ro.observe(up);
       }
+      // 视口变化（含 CDP 改设备尺寸、横竖屏切换）一定重测
       window.addEventListener('resize', measure);
+      window.addEventListener('orientationchange', measure);
     });
-    // 首帧字体/布局未稳定时量出来偏小，之后行宽不变就不再触发 RO，需自己补测
+    // 手机端有些容器布局完成后才确定宽度，补测几次
     t1 = setTimeout(measure, 120);
     t2 = setTimeout(measure, 600);
+    raf2 = setTimeout(measure, 1500);
     return () => {
       cancelAnimationFrame(id);
-      clearTimeout(t1); clearTimeout(t2);
+      clearTimeout(t1); clearTimeout(t2); clearTimeout(raf2);
       if (ro) ro.disconnect();
+      if (po) po.disconnect();
+      if (docRO) docRO.disconnect();
       window.removeEventListener('resize', measure);
+      window.removeEventListener('orientationchange', measure);
     };
   }, [list]);
 
