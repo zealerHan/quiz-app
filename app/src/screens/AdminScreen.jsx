@@ -151,6 +151,35 @@ function AdminScreen({ onBack }) {
     if(!authed) return;
     if(tab==='leave'){ loadLeavePending(); loadWeekBatch(weekAnchor||undefined); }
   },[tab,authed]);
+
+  // 2026-11-30 加：开机验证已存的密码是否还有效。
+  //
+  // 背景（真实踩到的坑）：authed 的初值是 !!localStorage.getItem('admin_pwd')，
+  // 只要本地有值就直接进后台、不验密码。密码改过之后，老手机里存的还是旧密码，
+  // 于是每个接口都 401，而 apiJson 不检查 r.ok（见 shared.jsx），
+  // 401 返回的 {error:'密码错误'} 被当数据塞进 state，
+  // 渲染时 remRecords.some(...) 抛 "Le.some is not a function"，
+  // 整屏被 ErrorBoundary 接住 → 用户看到「页面出了点问题」，
+  // 完全看不出真实原因是密码过期。
+  //
+  // 现在进后台先打一次 /api/admin/login 验一下：
+  //   401 → 清掉本地密码、退回密码输入页，提示「密码已变更，请重新输入」
+  //   其它错误（网络断）→ 不清密码，只记日志（别把能用的密码因为手机信号差删掉）
+  useEffect(()=>{
+    if(!authed) return;
+    let alive = true;
+    api('/api/admin/login',{method:'POST',body:JSON.stringify({password:pwd})})
+      .then(r=>{
+        if(!alive) return;
+        if(r.status===401){
+          localStorage.removeItem('admin_pwd');
+          setPwd(''); setAuthed(false);
+          setPwdErr('管理员密码已变更，请重新输入');
+        }
+      })
+      .catch(()=>{ /* 网络问题不动密码 */ });
+    return ()=>{ alive=false; };
+  },[]);   // 只在进后台时验一次
   // remRecords 的 month 请求已并入 useOverviewData（原来这里和 180 行各发一次，重复）
 
   const pushDingtalk=async()=>{

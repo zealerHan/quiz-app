@@ -63,10 +63,19 @@ export function useOverviewData({ authed, tab, hdrs }) {
   }, [tab, authed]);
 
   // ── 复查台账：跟随 remMonth 变化（唯一的数据源，不再有第二个 effect）──
+  // 2026-11-30 修：only-array 守卫。
+  // apiJson 不检查 r.ok（见 shared.jsx），接口 401/500 时返回的是
+  // {error:'密码错误'} 这种对象，直接 setRemRecords 会让它变成非数组，
+  // 渲染时 remRecords.some(...) 抛 "Le.some is not a function"，
+  // 整屏被 ErrorBoundary 接住 —— 用户看到的是「页面出了点问题」，
+  // 完全看不出真实原因是密码过期（本地存的旧密码）。
+  // 这里只接受数组，其余一律视为空列表，页面能正常打开；
+  // 具体错误由 main effect 那边的 apiJson(...).catch 记录。
   useEffect(() => {
     if (!authed || tab !== 'overview') return;
     apiJson(`/api/admin/remediation/records?month=${remMonth}`, { headers: hdrs() })
-      .then(setRemRecords).catch(() => {});
+      .then(d => setRemRecords(Array.isArray(d) ? d : []))
+      .catch(() => setRemRecords([]));
   }, [remMonth, authed, tab]);
 
   return {
