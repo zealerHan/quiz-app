@@ -500,8 +500,11 @@ export function MembersTab({ members, pwd, onRefresh, selectedMember, setSelecte
             <span> · <span style={{ color: 'var(--text)', fontWeight: 600 }}>应培训 {cpBal.required} 人</span></span>
             {last && (
               <span style={{ display: 'block', marginTop: 2 }}>
-                上次变动 {last.date}：进车峰 {last.into_cp} 人 / 回班组 {last.out_cp} 人{' '}
-                <span style={{ color: ok ? 'var(--green)' : '#e8723c', fontWeight: 600 }}>
+                上次变动 {last.date}：进车峰 {last.into_cp} 人
+                {last.into?.length > 0 && <span style={{ color: 'var(--p-amber-53)' }}>（{last.into.join('、')}）</span>}
+                {' / '}回班组 {last.out_cp} 人
+                {last.out?.length > 0 && <span style={{ color: 'var(--green)' }}>（{last.out.join('、')}）</span>}
+                <span style={{ color: ok ? 'var(--green)' : '#e8723c', fontWeight: 600, marginLeft: 6 }}>
                   {ok ? '✓ 已配平' : `⚠ 差 ${Math.abs(last.delta)} 人`}
                 </span>
               </span>

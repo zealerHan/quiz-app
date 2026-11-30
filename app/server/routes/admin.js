@@ -90,19 +90,28 @@ router.get('/api/staff/cp-balance', adminAuth, (req, res) => {
     WHERE COALESCE(is_cp,0)=0 AND COALESCE(is_leader,0)=0 AND COALESCE(is_tester,0)=0
   `).get().n;                                                 // 应培训人数
 
-  // 按「变更发生的那一天」分组，算出每天进/出各几人
-  // 一天内进≠出就是不平（同一天反复切换已由保存接口合并，不会重复计数）
+  // 按「生效日」分组统计进/出。
+  // ⚠️ 必须用 from_date，不能用 created_at：回填的历史数据是事后补录的，
+  //    created_at 全是同一天，会把 11-25 的 2 进 2 出错算成「今天 4 进 4 出」。
+  // 只统计真正的变动点（from_date > 2026-01-01 的初始段，初始段不是变动）。
   const rows = db.prepare(`
-    SELECT substr(created_at,1,10) d, is_cp, COUNT(*) n
+    SELECT from_date d, is_cp, staff_id, note
     FROM staff_cp_history
-    WHERE created_at >= datetime('now','localtime','-180 days')
-    GROUP BY d, is_cp ORDER BY d DESC
+    WHERE from_date > '2026-01-01'
+      AND from_date <= date('now','localtime')
+    ORDER BY from_date DESC
   `).all();
   const byDay = {};
   for (const r of rows) {
-    byDay[r.d] = byDay[r.d] || { date: r.d, into_cp: 0, out_cp: 0 };
-    // is_cp=1 是「进车峰」，is_cp=0 是「回车组」
-    if (r.is_cp) byDay[r.d].into_cp += r.n; else byDay[r.d].out_cp += r.n;
+    // 同一个人同一天只算一次（同日反复切换已由保存接口合并成一条）
+    byDay[r.d] = byDay[r.d] || { date: r.d, into_cp: 0, out_cp: 0, into: [], out: [] };
+    const nm = (() => {
+      const s = db.prepare('SELECT real_name, name FROM staff WHERE id=?').get(r.staff_id);
+      return (s && (s.real_name || s.name)) || r.staff_id;
+    })();
+    // is_cp=1 是「进车峰」，is_cp=0 是「回班组」
+    if (r.is_cp) { byDay[r.d].into_cp += 1; byDay[r.d].into.push(nm); }
+    else { byDay[r.d].out_cp += 1; byDay[r.d].out.push(nm); }
   }
   const days = Object.values(byDay)
     .map(x => ({ ...x, balanced: x.into_cp === x.out_cp, delta: x.into_cp - x.out_cp }))
