@@ -125,9 +125,12 @@ function FitTypes({ list }) {
   const [short, setShort] = useState(false);
 
   useLayoutEffect(() => {
-    // 判定依据：整行「除掉假别之外」还剩多少宽度。
-    // 不能用自身宽度（会被内容撑开，也有自激问题），所以量整行 + 除我之外的元素。
-    // 关键是：这些量在 short 切换前后【不变】，所以不会自激振荡。
+    // 判据必须只依赖「不随显示状态变化」的量，否则会自激振荡：
+    //   切简称 → 自己变窄 → 重新测量「剩余空间变大了」→ 判回全称 → 又挤 → …
+    // 所以这里只量两样东西：
+    //   ① need  = 假别全称的自然宽度（来自绝对定位的隐形量尺，恒定）
+    //   ② fixed = 行内除假别外、非绝对定位元素的宽度和（序号/姓名/合计，恒定）
+    // 可用宽度 = 行宽 - fixed - 间隙。行宽与 fixed 都不随 short 变，判据稳定。
     const measure = () => {
       const probe = probeRef.current;
       if (!probe) return;
@@ -135,21 +138,18 @@ function FitTypes({ list }) {
       const row = wrap && wrap.parentElement;
       if (!row) return;
       const need = probe.scrollWidth || 0;
-      let othersW = 0;
+      let fixed = 0;
       for (const c of row.children) {
-        if (c === wrap) continue;                       // 跳过假别容器本身
-        // 绝对定位的（进度条）不占布局，必须排除，否则会把可用宽度算成负数
-        if (getComputedStyle(c).position === 'absolute') continue;
-        othersW += c.getBoundingClientRect().width;
+        if (c === wrap) continue;
+        if (getComputedStyle(c).position === 'absolute') continue;   // 进度条不占布局
+        fixed += c.getBoundingClientRect().width;
       }
-      // 行内 flex gap 6px：序号/姓名/假别/待批/合计之间
-      const avail = row.clientWidth - othersW - 18;
+      const avail = row.clientWidth - fixed - 18;   // 行内 flex gap 6px × 3
       setShort(need > avail);
     };
 
     measure();
-    let ro = null;
-    let t1 = null, t2 = null;
+    let ro = null, t1 = null, t2 = null;
     const id = requestAnimationFrame(() => {
       measure();
       const row = probeRef.current?.parentElement?.parentElement;
@@ -160,9 +160,7 @@ function FitTypes({ list }) {
       }
       window.addEventListener('resize', measure);
     });
-    // 布局稳定后再补测两次：首帧字体未加载完/容器高度未定时量出的宽度会偏小，
-    // 之后容器宽度不再变化（overflow:hidden 不引起 resize），
-    // ResizeObserver 不会再触发，所以必须自己补测（2026-11-30 实测）。
+    // 首帧字体/布局未稳定时量出来偏小，之后行宽不变就不再触发 RO，需自己补测
     t1 = setTimeout(measure, 120);
     t2 = setTimeout(measure, 600);
     return () => {
@@ -179,8 +177,7 @@ function FitTypes({ list }) {
       position: 'relative',
     }}>
       <TypeInline list={list} short={short} />
-      {/* 隐形量尺：始终渲染全称、绝对定位不占布局，只用来量「全称需要多宽」。
-          它不参与行内宽度计算，所以不会影响上面 othersW 的测量。 */}
+      {/* 隐形量尺：始终渲染全称、绝对定位不占布局，只用来量「全称需要多宽」 */}
       <span ref={probeRef} aria-hidden="true" style={{
         position: 'absolute', left: 0, top: 0, visibility: 'hidden',
         display: 'flex', gap: 3, whiteSpace: 'nowrap', pointerEvents: 'none',
