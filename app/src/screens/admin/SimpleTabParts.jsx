@@ -250,7 +250,9 @@ export function LeaveTab({
             按条标记「这个人这周的顶班我跟车场组对好了」，
             并推送整周逐日顶班需求到四组办事情群。
             三人各自对接的人不会重复要、也不会漏。 */}
-        <ReliefBlock hdrs={hdrs} weekStart={weekBatch?.week_start} />
+        <ReliefBlock hdrs={hdrs}
+          thisWeekStart={thisWeekBatch?.week_start}
+          nextWeekStart={weekBatch?.week_start} />
 
         {/* ══ 申报截止通知（老韩 2026-11-25）══
             周三 16:50 cron 自动发预览到办事群，
@@ -466,16 +468,28 @@ export function LogsTab({ logs, setLogs, hdrs }) {
 //   ② 推送整周逐日顶班需求 + 已对接/待对接清单到四组办事情群
 //   ③ 谁点的由登录密码自动识别，前端不传身份参数
 // ══════════════════════════════════════════════════════════════
-export function ReliefBlock({ hdrs, weekStart }) {
-  const [data, setData] = useState(null);
+// ══════════════════════════════════════════════════════════════
+// 顶班对接（老韩 2026-11-25 上线；2026-12-01 扩成两周）
+//
+// 为什么是两周：车场组班组长会提前来问下周人员（12-01 当天就来问了），
+// 而老韩要等周三 17:00 申报截止后统一处理——所以这个板块必须同时给出
+// 本周和下周，一屏看完，不要切换（切换会看错周）。
+//
+// 每条的「已对接」状态存在 leave_records.relief_done_by（按记录，天然按周隔离），
+// 所以两周互不影响：本周对完了不代表下周也对完。
+// ══════════════════════════════════════════════════════════════
+export function ReliefBlock({ hdrs, thisWeekStart, nextWeekStart }) {
+  const [thisData, setThisData] = useState(null);
+  const [nextData, setNextData] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const load = () => {
-    if (!weekStart) return;
-    apiJson(`/api/leave/week-relief?week=${weekStart}`, { headers: hdrs() })
-      .then(setData).catch(() => setData(null));
+    if (thisWeekStart) apiJson(`/api/leave/week-relief?week=${thisWeekStart}`, { headers: hdrs() })
+      .then(setThisData).catch(() => setThisData(null));
+    if (nextWeekStart) apiJson(`/api/leave/week-relief?week=${nextWeekStart}`, { headers: hdrs() })
+      .then(setNextData).catch(() => setNextData(null));
   };
-  useEffect(() => { load(); }, [weekStart]);
+  useEffect(() => { load(); }, [thisWeekStart, nextWeekStart]);
 
   const mark = async (rec) => {
     setBusy(true);
@@ -489,67 +503,118 @@ export function ReliefBlock({ hdrs, weekStart }) {
     finally { setBusy(false); }
   };
 
-  if (!data || !data.records?.length) return null;
+  if (!thisData && !nextData) return null;
 
   const SHIFT_COLOR = { '早班': '#e4bd48', '白班': '#6ba5fb', '夜班': '#a992f7', '休息': '#5cc27c' };
 
   return (
     <div style={{background:'var(--card)',border:'1px solid var(--border)',borderRadius:11,padding:'11px 13px',marginBottom:12}}>
-      <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:9}}>
+      <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:10,flexWrap:'wrap'}}>
         <span style={{fontSize:12.5,fontWeight:700,color:'var(--text)'}}>顶班对接</span>
-        <span style={{fontSize:10.5,color:'var(--muted)'}}>
-          {data.week_start} ~ {data.week_end} · 峰值 <b style={{color:data.peak>=2?'#e8723c':'var(--text)'}}>{data.peak}</b> 人
-          {data.todo?.length > 0 && <span style={{color:'#e8a726',marginLeft:6}}>· 待对接 {data.todo.length}</span>}
-        </span>
-        <button onClick={load} style={{marginLeft:'auto',fontSize:11,padding:'3px 9px',borderRadius:6,
-          background:'transparent',border:'1px solid var(--border)',color:'var(--text)',cursor:'pointer'}}>刷新</button>
+        <span style={{fontSize:9.5,color:'var(--muted)',opacity:0.8}}>对完一圈点「已与车场组对接」</span>
+        <button onClick={load} style={{marginLeft:'auto',fontSize:11,padding:'4px 11px',borderRadius:6,
+          background:'var(--card-deep)',border:'1px solid var(--border)',color:'var(--text)',cursor:'pointer'}}>刷新</button>
       </div>
 
-      {/* 逐日顶班需求（带班次） */}
-      <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:4,marginBottom:10}}>
-        {data.per_day.map(d => (
-          <div key={d.date} style={{textAlign:'center'}}>
-            <div style={{fontSize:9,color:'var(--muted)',marginBottom:2}}>{d.label}</div>
-            <div style={{
-              height:24,borderRadius:5,display:'flex',alignItems:'center',justifyContent:'center',
-              fontSize:11,fontWeight:800,
-              background: d.is_rest ? 'var(--card-deep)' : d.count>=2 ? 'rgba(232,114,60,0.22)' : d.count===0 ? 'var(--card-deep)' : 'rgba(91,155,250,0.18)',
-              border: `1px solid ${d.is_rest ? 'var(--border)' : d.count>=2 ? 'rgba(232,114,60,0.6)' : d.count===0 ? 'var(--border)' : 'rgba(91,155,250,0.45)'}`,
-              color: d.is_rest ? 'var(--muted)' : d.count>=2 ? '#e8723c' : d.count===0 ? 'var(--muted)' : '#7ec8f0',
-            }}>{d.is_rest ? '—' : d.count}</div>
-            <div style={{fontSize:8.5,marginTop:2,color: SHIFT_COLOR[d.shift] || 'var(--muted)'}}>
-              {d.date.slice(8)}{d.shift ? ' ' + d.shift.replace('班','') : ''}
-            </div>
-          </div>
-        ))}
+      <ReliefWeek
+        data={thisData} tag="本周"
+        tone={{b:'rgba(91,155,250,0.85)', strong:'#5b9bfa', bg:'rgba(91,155,250,0.13)', fg:'#7ec8f0', glow:'rgba(91,155,250,0.10)'}}
+        tagNote="已发生的，别漏对"
+        busy={busy} mark={mark} shiftColor={SHIFT_COLOR}
+      />
+      <div style={{marginTop:10}}>
+        <ReliefWeek
+          data={nextData} tag="下周"
+          tone={{b:'rgba(92,194,124,0.85)', strong:'#5cc27c', bg:'rgba(92,194,124,0.13)', fg:'#5cc27c', glow:'rgba(92,194,124,0.10)'}}
+          tagNote="车场组会提前问的就是这周"
+          busy={busy} mark={mark} shiftColor={SHIFT_COLOR}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** 一周的顶班对接内容：逐日需求 + 逐条记录 + 对接按钮 */
+function ReliefWeek({ data, tag, tone, tagNote, busy, mark, shiftColor }) {
+  const pending = data?.records?.filter(r => !r.relief_done_by).length || 0;
+  return (
+    <div style={{border:`1.5px solid ${tone.b}`, borderLeft:`4px solid ${tone.strong}`,
+      background:tone.bg, borderRadius:9, padding:'9px 11px',
+      boxShadow:`inset 0 0 0 1px ${tone.glow}`}}>
+      <div style={{display:'flex',alignItems:'center',gap:7,marginBottom:data?8:3,flexWrap:'wrap'}}>
+        <span style={{fontSize:11,fontWeight:800,color:'#0d1b2a',
+          background:tone.strong,padding:'2px 8px',borderRadius:5,letterSpacing:0.5}}>{tag}</span>
+        {data ? (
+          <>
+            <span style={{fontSize:10.5,color:'var(--muted)'}}>
+              {data.week_start.slice(5)} ~ {data.week_end.slice(5)} · 峰值
+              <b style={{color:data.peak>=2?'#e8723c':'var(--text)',marginLeft:3}}>{data.peak}</b> 人
+            </span>
+            {pending > 0
+              ? <span style={{fontSize:9.5,color:'#e8a726',fontWeight:700}}>· 待对接 {pending}</span>
+              : data.records?.length
+                ? <span style={{fontSize:9.5,color:'#5cc27c',fontWeight:700}}>· ✓ 全部对完</span>
+                : null}
+          </>
+        ) : <span style={{fontSize:10.5,color:'var(--muted)'}}>加载中…</span>}
+        {tagNote && <span style={{fontSize:9.5,color:'var(--muted)',opacity:0.75,marginLeft:'auto'}}>{tagNote}</span>}
       </div>
 
-      {/* 逐条记录 + 对接按钮 */}
-      {data.records.map(r => {
-        const done = !!r.relief_done_by;
-        return (
-          <div key={r.id} style={{display:'flex',alignItems:'center',gap:7,padding:'6px 0',
-            borderTop:'1px solid var(--border)',fontSize:11.5,flexWrap:'wrap'}}>
-            <span style={{fontWeight:700,color:'var(--text)',minWidth:48}}>{r.real_name}</span>
-            <span style={{fontSize:10,padding:'1px 6px',borderRadius:4,
-              background:'rgba(91,155,250,0.14)',border:'1px solid rgba(91,155,250,0.35)',color:'#7ec8f0'}}>
-              {r.leave_type}
-            </span>
-            <span style={{color:'var(--muted)',fontSize:10.5}}>{r.start} ~ {r.end}</span>
-            <span style={{marginLeft:'auto'}}>
-              {done ? (
-                <span style={{fontSize:10.5,color:'#5cc27c'}}>✓ {r.relief_done_by} {r.relief_done_at?.slice(11,16)}</span>
-              ) : (
-                <button disabled={busy} onClick={() => mark(r)} style={{
-                  padding:'4px 10px',borderRadius:6,fontSize:10.5,cursor:'pointer',fontWeight:700,
-                  background:'rgba(92,194,124,0.16)',border:'1px solid rgba(92,194,124,0.5)',color:'#5cc27c'}}>
-                  ✓ 已与车场组对接
-                </button>
-              )}
-            </span>
+      {data && !data.records?.length && (
+        <div style={{fontSize:11,color:'var(--muted)',padding:'8px 0',textAlign:'center'}}>
+          这周没有需要顶班的休假
+        </div>
+      )}
+
+      {data && data.records?.length > 0 && (
+        <>
+          {/* 逐日顶班需求（带班次） */}
+          <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:4,marginBottom:9}}>
+            {data.per_day.map(d => (
+              <div key={d.date} style={{textAlign:'center'}}>
+                <div style={{fontSize:9,color:'var(--muted)',marginBottom:2}}>{d.label}</div>
+                <div style={{
+                  height:24,borderRadius:5,display:'flex',alignItems:'center',justifyContent:'center',
+                  fontSize:11,fontWeight:800,
+                  background: d.is_rest ? 'var(--card-deep)' : d.count>=2 ? 'rgba(232,114,60,0.22)' : d.count===0 ? 'var(--card-deep)' : 'rgba(91,155,250,0.18)',
+                  border: `1px solid ${d.is_rest ? 'var(--border)' : d.count>=2 ? 'rgba(232,114,60,0.6)' : d.count===0 ? 'var(--border)' : 'rgba(91,155,250,0.45)'}`,
+                  color: d.is_rest ? 'var(--muted)' : d.count>=2 ? '#e8723c' : d.count===0 ? 'var(--muted)' : '#7ec8f0',
+                }}>{d.is_rest ? '—' : d.count}</div>
+                <div style={{fontSize:8.5,marginTop:2,color: shiftColor[d.shift] || 'var(--muted)'}}>
+                  {d.date.slice(8)}{d.shift ? ' ' + d.shift.replace('班','') : ''}
+                </div>
+              </div>
+            ))}
           </div>
-        );
-      })}
+
+          {/* 逐条记录 + 对接按钮 */}
+          {data.records.map(r => {
+            const done = !!r.relief_done_by;
+            return (
+              <div key={r.id} style={{display:'flex',alignItems:'center',gap:7,padding:'6px 0',
+                borderTop:'1px solid var(--border)',fontSize:11,flexWrap:'wrap'}}>
+                <span style={{fontWeight:700,color:'var(--text)',minWidth:46}}>{r.real_name}</span>
+                <span style={{fontSize:9.5,padding:'1px 6px',borderRadius:4,
+                  background:'rgba(91,155,250,0.14)',border:'1px solid rgba(91,155,250,0.35)',color:'#7ec8f0'}}>
+                  {r.leave_type}
+                </span>
+                <span style={{color:'var(--muted)',fontSize:10}}>{r.start.slice(5)} ~ {r.end.slice(5)}</span>
+                <span style={{marginLeft:'auto'}}>
+                  {done ? (
+                    <span style={{fontSize:10,color:'#5cc27c'}}>✓ {r.relief_done_by} {r.relief_done_at?.slice(11,16)}</span>
+                  ) : (
+                    <button disabled={busy} onClick={() => mark(r)} style={{
+                      padding:'4px 10px',borderRadius:6,fontSize:10,cursor:'pointer',fontWeight:700,
+                      background:'rgba(92,194,124,0.16)',border:'1px solid rgba(92,194,124,0.5)',color:'#5cc27c'}}>
+                      ✓ 已与车场组对接
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </>
+      )}
     </div>
   );
 }
