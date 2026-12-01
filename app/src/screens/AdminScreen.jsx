@@ -118,10 +118,10 @@ function AdminScreen({ onBack }) {
     weekBatch, setWeekBatch,
     weekLoading, setWeekLoading,
     weekAnchor, setWeekAnchor,
-    weekView, switchWeekView,
+    thisWeekBatch,
     rejectModal, setRejectModal,
     rejectReason, setRejectReason,
-    loadWeekBatch, markReported, copyBatchText, loadLeavePending, reviewLeave,
+    loadWeekBatch, loadBothWeeks, markReported, copyBatchText, loadLeavePending, reviewLeave,
   } = useLeaveTab({ hdrs });
 
   // 其余小 tab 的数据 state（2026-11-28 抽到 admin/useMiscTabs.js）
@@ -151,9 +151,8 @@ function AdminScreen({ onBack }) {
   // 这里只剩休假 tab：它要调 hook 暴露的业务函数，不能进 useMiscTabs 的通用加载
   useEffect(()=>{
     if(!authed) return;
-    // 老韩 2026-12-01：默认看本周（本周的紧急申请要立刻可见）；
-    // 要报车场组时点「下周」。weekAnchor 有值说明手动选过日期，优先用。
-    if(tab==='leave'){ loadLeavePending(); switchWeekView(weekAnchor ? 'next' : 'this'); }
+    // 老韩 2026-12-01：本周+下周同屏加载，不再切换
+    if(tab==='leave'){ loadLeavePending(); loadBothWeeks(); }
   },[tab,authed]);
 
   // 2026-11-30 加：开机验证已存的密码是否还有效。
@@ -829,7 +828,7 @@ function AdminScreen({ onBack }) {
           <LeaveTab
           weekBatch={weekBatch} weekLoading={weekLoading}
           weekAnchor={weekAnchor} setWeekAnchor={setWeekAnchor}
-          weekView={weekView} switchWeekView={switchWeekView}
+          thisWeekBatch={thisWeekBatch} loadBothWeeks={loadBothWeeks}
           leavePending={leavePending} leavePendLoading={leavePendLoading}
           loadLeavePending={loadLeavePending}
           rejectModal={rejectModal} setRejectModal={setRejectModal}

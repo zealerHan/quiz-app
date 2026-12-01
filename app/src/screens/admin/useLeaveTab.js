@@ -22,9 +22,9 @@ export function useLeaveTab({ hdrs }) {
   const [weekBatch, setWeekBatch] = useState(null);
   const [weekLoading, setWeekLoading] = useState(false);
   const [weekAnchor, setWeekAnchor] = useState('');   // 空=默认下周
-  // 本周 / 下周 切换（老韩 2026-12-01：本周的紧急申请要能立刻看到，
-  // 否则周四、周五排顶班得回首页日历翻）。'this' | 'next'
-  const [weekView, setWeekView] = useState('this');
+  // 本周 + 下周 同屏显示（老韩 2026-12-01 定：不要切换，两个框并排，
+  // 换色区分，避免切错周看错数）。本周的紧急申请也要能立刻看到。
+  const [thisWeekBatch, setThisWeekBatch] = useState(null);
 
   // 驳回弹窗
   const [rejectModal, setRejectModal] = useState(null);
@@ -48,11 +48,20 @@ export function useLeaveTab({ hdrs }) {
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
   };
 
-  // 切换本周/下周。不传日期就按视图算：本周=本周一，下周=接口默认（不传 week）
-  const switchWeekView = (view) => {
-    setWeekView(view);
-    setWeekAnchor('');
-    loadWeekBatch(view === 'this' ? mondayOfThisWeek() : undefined);
+  // 同时加载本周（显式传本周一）和下周（接口默认）
+  const loadBothWeeks = () => {
+    setWeekLoading(true);
+    const monday = mondayOfThisWeek();
+    Promise.all([
+      apiJson(`/api/leave/week-batch?week=${monday}`, { headers: hdrs() }),
+      apiJson('/api/leave/week-batch', { headers: hdrs() }),
+    ])
+      .then(([thisW, nextW]) => {
+        if (thisW?.error) alert('本周加载失败：' + thisW.error); else setThisWeekBatch(thisW);
+        if (nextW?.error) alert('下周加载失败：' + nextW.error); else setWeekBatch(nextW);
+      })
+      .catch(e => alert('加载失败：' + e))
+      .finally(() => setWeekLoading(false));
   };
 
   const markReported = async () => {
@@ -64,7 +73,7 @@ export function useLeaveTab({ hdrs }) {
         body: JSON.stringify({ week_start: weekBatch.week_start }),
       });
       if (r?.error) alert('操作失败：' + r.error);
-      else { alert(`已标记 ${r.reported_at}，推进 ${r.advanced} 条记录`); loadWeekBatch(weekAnchor || undefined); loadLeavePending(); }
+      else { alert(`已标记 ${r.reported_at}，推进 ${r.advanced} 条记录`); loadBothWeeks(); loadLeavePending(); }
     } catch (e) { alert('操作失败：' + e); }
   };
 
@@ -107,10 +116,10 @@ export function useLeaveTab({ hdrs }) {
     weekBatch, setWeekBatch,
     weekLoading, setWeekLoading,
     weekAnchor, setWeekAnchor,
-    weekView, switchWeekView,
+    thisWeekBatch,
     rejectModal, setRejectModal,
     rejectReason, setRejectReason,
-    loadWeekBatch,
+    loadWeekBatch, loadBothWeeks,
     markReported,
     copyBatchText,
     loadLeavePending,

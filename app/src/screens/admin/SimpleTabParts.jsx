@@ -16,10 +16,96 @@
 import { useState, useEffect } from "react";
 import { apiJson } from "../../shared.jsx";
 
+
+// ─── 周报批用的小组件（老韩 2026-12-01：本周+下周同屏，换色区分）──────────
+// 为什么不做成切换：来回切换容易看错周（他说「不会因为切换问题看错周」）。
+// 两个框并排，标题带「本周/下周」，框色不同，一眼能分清。
+
+/** 一周的外框：左色条 + 淡色底 + 标签。tone = {b:边框色, bg:底色, fg:文字色} */
+function WeekPanel({ batch, tone, tag, tagNote, children }) {
+  return (
+    <div style={{
+      border:`1px solid ${tone.b}`, borderLeft:`3px solid ${tone.b}`,
+      background:tone.bg, borderRadius:9, padding:'9px 11px',
+    }}>
+      <div style={{display:'flex',alignItems:'center',gap:7,marginBottom:batch?8:3,flexWrap:'wrap'}}>
+        <span style={{fontSize:11.5,fontWeight:800,color:tone.fg}}>{tag}</span>
+        {batch && (
+          <span style={{fontSize:10.5,color:'var(--muted)'}}>
+            {batch.week_start.slice(5)} ~ {batch.week_end.slice(5)}
+          </span>
+        )}
+        {tagNote && <span style={{fontSize:9.5,color:'var(--muted)',opacity:0.75}}>{tagNote}</span>}
+        {batch?.reported_at && (
+          <span style={{marginLeft:'auto',fontSize:9.5,padding:'1px 6px',borderRadius:5,
+            background:'rgba(92,194,124,0.16)',border:'1px solid rgba(92,194,124,0.5)',color:'#5cc27c'}}>已报</span>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** 一周的详细内容：汇总 + 每日人数条 + 名单 */
+function LeaveWeekDetail({ batch, emptyText }) {
+  if (!batch) return <div style={{fontSize:11,color:'var(--muted)'}}>加载中…</div>;
+  return (
+    <>
+      {/* 汇总行 */}
+      <div style={{display:'flex',alignItems:'center',gap:9,marginBottom:7,fontSize:11,flexWrap:'wrap'}}>
+        <span style={{color:'var(--text)'}}>休假 <b>{batch.total_people}</b> 人</span>
+        <span style={{color:'var(--muted)'}}>日名额 {batch.quota} 人</span>
+        {batch.over_quota_days?.length > 0 && (
+          <span style={{color:'#e8723c',fontWeight:700}}>⚠ {batch.over_quota_days.length} 天超名额</span>
+        )}
+      </div>
+
+      {/* 每日人数条形 */}
+      <div style={{display:'flex',gap:4,marginBottom:9}}>
+        {batch.per_day.map(d=>{
+          const over = d.count > batch.quota;
+          return (
+            <div key={d.date} style={{flex:1,textAlign:'center'}}>
+              <div style={{fontSize:9,color:'var(--muted)',marginBottom:3}}>{d.label}</div>
+              <div style={{
+                height:24,borderRadius:6,display:'flex',alignItems:'center',justifyContent:'center',
+                fontSize:11,fontWeight:800,
+                background: d.count===0 ? 'var(--card-deep)' : over ? 'rgba(232,114,60,0.22)' : 'rgba(91,155,250,0.20)',
+                border: `1px solid ${d.count===0 ? 'var(--border)' : over ? 'rgba(232,114,60,0.6)' : 'rgba(91,155,250,0.5)'}`,
+                color: d.count===0 ? 'var(--muted)' : over ? '#e8723c' : '#7ec8f0',
+              }}>{d.count}</div>
+              <div style={{fontSize:8.5,color:'var(--muted)',marginTop:2}}>{d.date.slice(8)}</div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* 名单 */}
+      {batch.people.length === 0 ? (
+        <div style={{fontSize:11,color:'var(--muted)',padding:'8px 0',textAlign:'center'}}>{emptyText}</div>
+      ) : (
+        <div>
+          {batch.people.map((p,i)=>(
+            <div key={p.staff_id} style={{display:'flex',alignItems:'center',gap:8,padding:'5px 0',
+              borderBottom:i<batch.people.length-1?'1px solid var(--border)':'none',fontSize:11}}>
+              <span style={{width:14,color:'var(--muted)',fontSize:9.5}}>{i+1}</span>
+              <span style={{fontWeight:700,color:'var(--text)',minWidth:50}}>{p.real_name}</span>
+              <span style={{flex:1,color:'var(--muted)',fontSize:10}}>
+                {p.items.map(it=>`${it.start.slice(5)}~${it.end.slice(5)}${it.leave_type?'（'+it.leave_type+'）':''}`).join('、')}
+              </span>
+              <span style={{fontWeight:700,color:'var(--text)'}}>{p.total_days}天</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 /** 休假审批：周报批清单 + 待批列表 + 驳回弹窗 */
 export function LeaveTab({
   weekBatch, weekLoading, weekAnchor, setWeekAnchor,
-  weekView, switchWeekView,
+  thisWeekBatch, loadBothWeeks,
   leavePending, leavePendLoading, loadLeavePending,
   rejectModal, setRejectModal, rejectReason, setRejectReason,
   reviewLeave, loadWeekBatch, hdrs,
@@ -33,190 +119,130 @@ export function LeaveTab({
   const [copiedWhich, setCopiedWhich] = useState('');   // 复制反馈
   return (
       <div style={{padding:'0 2px'}}>
-        {/* ══ 周报批清单 ══ */}
+        {/* ══ 周报批清单（老韩 2026-12-01：本周+下周同屏，不切换，换色区分）══ */}
         <div style={{background:'var(--card)',border:'1px solid var(--border)',borderRadius:11,padding:'11px 13px',marginBottom:12}}>
-          <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:9,flexWrap:'wrap'}}>
+          <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:10,flexWrap:'wrap'}}>
             <span style={{fontSize:12.5,fontWeight:700,color:'var(--text)'}}>周报批清单</span>
-            {weekBatch && (
-              <span style={{fontSize:10.5,color:'var(--muted)'}}>
-                {weekBatch.week_start} ~ {weekBatch.week_end}
-              </span>
-            )}
-            {weekBatch?.reported_at && (
-              <span style={{fontSize:9.5,padding:'1px 6px',borderRadius:5,
-                background:'rgba(92,194,124,0.16)',border:'1px solid rgba(92,194,124,0.5)',color:'#5cc27c'}}>已报</span>
-            )}
-            {/* 本周/下周切换（老韩 2026-12-01）：本周的紧急申请要能立刻看到 */}
-            <div style={{marginLeft:'auto',display:'flex',gap:2,alignItems:'center'}}>
-              {[['this','本周'],['next','下周']].map(([k,label])=>{
-                const on = weekView===k;
-                return (
-                  <button key={k} onClick={()=>switchWeekView(k)}
-                    style={{padding:'3px 9px',borderRadius:6,fontSize:11,cursor:'pointer',
-                      fontWeight:on?700:400,
-                      background:on?'rgba(91,155,250,0.18)':'transparent',
-                      border:`1px solid ${on?'rgba(91,155,250,0.55)':'var(--border)'}`,
-                      color:on?'#7ec8f0':'var(--muted)'}}>
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+            <button onClick={loadBothWeeks}
+              style={{marginLeft:'auto',fontSize:11,padding:'4px 11px',borderRadius:6,cursor:'pointer',
+                background:'var(--card-deep)',border:'1px solid var(--border)',color:'var(--text)'}}>刷新</button>
           </div>
 
-          {/* 日期选择器只在下周视图出现；本周固定按本周一取 */}
-          {weekView==='next' && (
-            <div style={{display:'flex',gap:6,marginBottom:10,flexWrap:'wrap'}}>
-              <input type="date" value={weekAnchor} onChange={e=>{setWeekAnchor(e.target.value); if(e.target.value) loadWeekBatch(e.target.value);}}
-                style={{flex:'1 1 120px',fontSize:11.5,padding:'6px 8px',borderRadius:7,
-                  background:'var(--card-deep)',border:'1px solid var(--border)',color:'var(--text)',fontFamily:'var(--font)'}}/>
-              <button onClick={()=>loadWeekBatch(undefined)}
-                style={{fontSize:11.5,padding:'6px 12px',borderRadius:7,background:'rgba(91,155,250,0.16)',
-                  border:'1px solid rgba(91,155,250,0.5)',color:'#7ec8f0',cursor:'pointer',fontWeight:600}}>
-                {weekBatch ? '刷新' : '加载下周'}
-              </button>
-            </div>
+          {weekLoading && !thisWeekBatch && !weekBatch && (
+            <div style={{fontSize:11.5,color:'var(--muted)',padding:'14px 0',textAlign:'center'}}>加载中…</div>
           )}
 
-          {weekLoading && <div style={{fontSize:11.5,color:'var(--muted)',padding:'14px 0',textAlign:'center'}}>加载中…</div>}
+          {/* 本周（蓝）— 排顶班用，紧急申请要能立刻看到 */}
+          <WeekPanel
+            batch={thisWeekBatch}
+            tone={{b:'rgba(91,155,250,0.55)', bg:'rgba(91,155,250,0.07)', fg:'#7ec8f0'}}
+            tag="本周" tagNote="排顶班看这里"
+            emptyText="本周无已批准的休假"
+          >
+            <LeaveWeekDetail batch={thisWeekBatch} emptyText="本周无已批准的休假" />
+          </WeekPanel>
 
-          {!weekLoading && weekBatch && (
-            <>
-              {/* 汇总行 */}
-              <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:9,fontSize:11.5}}>
-                <span style={{color:'var(--text)'}}>休假 <b>{weekBatch.total_people}</b> 人</span>
-                <span style={{color:'var(--muted)'}}>日名额 {weekBatch.quota} 人</span>
-                {weekBatch.over_quota_days.length > 0 && (
-                  <span style={{color:'#e8723c',fontWeight:700}}>⚠ {weekBatch.over_quota_days.length} 天超名额</span>
-                )}
-              </div>
+          {/* 下周（绿）— 报车场组用 */}
+          <div style={{marginTop:10}}>
+            <WeekPanel
+              batch={weekBatch}
+              tone={{b:'rgba(92,194,124,0.55)', bg:'rgba(92,194,124,0.07)', fg:'#5cc27c'}}
+              tag="下周" tagNote="报车场组用"
+              emptyText="下周无已批准的休假"
+            >
+              {weekBatch && (
+                <>
+                  <LeaveWeekDetail batch={weekBatch} emptyText="下周无已批准的休假" />
 
-              {/* 每日人数条形 */}
-              <div style={{display:'flex',gap:4,marginBottom:11}}>
-                {weekBatch.per_day.map(d=>{
-                  const over = d.count > weekBatch.quota;
-                  return (
-                    <div key={d.date} style={{flex:1,textAlign:'center'}}>
-                      <div style={{fontSize:9,color:'var(--muted)',marginBottom:3}}>{d.label}</div>
-                      <div style={{
-                        height:26,borderRadius:6,display:'flex',alignItems:'center',justifyContent:'center',
-                        fontSize:11,fontWeight:800,
-                        background: d.count===0 ? 'var(--card-deep)' : over ? 'rgba(232,114,60,0.22)' : 'rgba(91,155,250,0.20)',
-                        border: `1px solid ${d.count===0 ? 'var(--border)' : over ? 'rgba(232,114,60,0.6)' : 'rgba(91,155,250,0.5)'}`,
-                        color: d.count===0 ? 'var(--muted)' : over ? '#e8723c' : '#7ec8f0',
-                      }}>{d.count}</div>
-                      <div style={{fontSize:8.5,color:'var(--muted)',marginTop:2}}>{d.date.slice(8)}</div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* 名单 */}
-              {weekBatch.people.length === 0 ? (
-                <div style={{fontSize:11.5,color:'var(--muted)',padding:'12px 0',textAlign:'center'}}>本周无已批准的休假</div>
-              ) : (
-                <div style={{marginBottom:10}}>
-                  {weekBatch.people.map((p,i)=>(
-                    <div key={p.staff_id} style={{display:'flex',alignItems:'center',gap:8,padding:'6px 0',
-                      borderBottom:i<weekBatch.people.length-1?'1px solid var(--border)':'none',fontSize:11.5}}>
-                      <span style={{width:16,color:'var(--muted)',fontSize:10}}>{i+1}</span>
-                      <span style={{fontWeight:700,color:'var(--text)',minWidth:52}}>{p.real_name}</span>
-                      <span style={{flex:1,color:'var(--muted)',fontSize:10.5}}>
-                        {p.items.map(it=>`${it.start.slice(5)}~${it.end.slice(5)}${it.leave_type?'（'+it.leave_type+'）':''}`).join('、')}
-                      </span>
-                      <span style={{fontWeight:700,color:'var(--text)'}}>{p.total_days}天</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* 格式切换：发车场组 / 报考勤员（老韩 2026-11-25） */}
-              <div style={{display:'flex',gap:6,marginBottom:8}}>
-                {[['report','发车场组'],['attendance','报考勤员']].map(([k,label])=>(
-                  <button key={k} onClick={()=>setBdMode(k)}
-                    style={{flex:1,padding:'6px 0',borderRadius:7,fontSize:11.5,cursor:'pointer',
-                      fontWeight: bdMode===k ? 700 : 400,
-                      background: bdMode===k ? 'rgba(91,155,250,0.18)' : 'transparent',
-                      border:`1px solid ${bdMode===k?'rgba(91,155,250,0.55)':'var(--border)'}`,
-                      color: bdMode===k ? '#7ec8f0' : 'var(--muted)'}}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              {/* 预览区 */}
-              <div style={{marginBottom:9}}>
-                <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:5}}>
-                  <span style={{fontSize:10.5,color:'var(--muted)'}}>
-                    {bdMode==='report' ? '发给车场组班组长' : '报给考勤员（一人一行）'}
-                  </span>
-                  <button onClick={()=>{
-                      const t = bdMode==='report' ? weekBatch.text : weekBatch.attendance_text;
-                      navigator.clipboard.writeText(t||'').then(()=>{
-                        setCopiedWhich(bdMode);
-                        setTimeout(()=>setCopiedWhich(''), 1800);
-                      });
-                    }}
-                    style={{marginLeft:'auto',padding:'3px 10px',borderRadius:6,fontSize:10.5,cursor:'pointer',
-                      background:'rgba(91,155,250,0.16)',border:'1px solid rgba(91,155,250,0.45)',color:'#7ec8f0'}}>
-                    {copiedWhich===bdMode ? '✓ 已复制' : '复制'}
-                  </button>
-                </div>
-                <pre style={{
-                  margin:0,padding:'9px 10px',borderRadius:8,fontSize:10.5,lineHeight:1.75,
-                  background:'var(--card-deep)',border:'1px solid var(--border)',
-                  color:'var(--text)',whiteSpace:'pre-wrap',wordBreak:'break-all',
-                  maxHeight:200,overflowY:'auto',fontFamily:'inherit',
-                }}>
-                  {bdMode==='report'
-                    ? (weekBatch.text || '（空）')
-                    : (weekBatch.attendance_text || '（空）')}
-                </pre>
-                {bdMode==='attendance' && (
-                  <div style={{fontSize:9.5,color:'var(--muted)',marginTop:4,lineHeight:1.6}}>
-                    共 {weekBatch.attendance_lines?.length || 0} 行
-                    {weekBatch.attendance_lines?.some(l=>l.includes('年12月')) ? '（含跨月拆段）' : ''}
+                  {/* 报批格式：发车场组 / 报考勤员（老韩 2026-11-25） */}
+                  <div style={{display:'flex',gap:6,marginBottom:8}}>
+                    {[['report','发车场组'],['attendance','报考勤员']].map(([k,label])=>(
+                      <button key={k} onClick={()=>setBdMode(k)}
+                        style={{flex:1,padding:'6px 0',borderRadius:7,fontSize:11.5,cursor:'pointer',
+                          fontWeight: bdMode===k ? 700 : 400,
+                          background: bdMode===k ? 'rgba(91,155,250,0.18)' : 'transparent',
+                          border:`1px solid ${bdMode===k?'rgba(91,155,250,0.55)':'var(--border)'}`,
+                          color: bdMode===k ? '#7ec8f0' : 'var(--muted)'}}>
+                        {label}
+                      </button>
+                    ))}
                   </div>
-                )}
-              </div>
 
-              {/* 操作 */}
-              <div style={{display:'flex',gap:7}}>
-                {!weekBatch.reported_at && (
-                  <button onClick={markReported}
-                    style={{flex:1,padding:'8px 0',borderRadius:8,fontSize:12,fontWeight:700,cursor:'pointer',
-                      background:'rgba(92,194,124,0.18)',border:'1px solid rgba(92,194,124,0.5)',color:'#5cc27c'}}>
-                    标记已报
-                  </button>
-                )}
-                {/* 休假记录导出 Excel（老韩 2026-11-25：管理页要能下载导出） */}
-                <button onClick={async () => {
-                    try {
-                      const base = (typeof window !== 'undefined' && window.__API_BASE__) || '';
-                      const res = await fetch(`${base}/api/leave/export?year=${weekBatch.week_start.slice(0,4)}`, { headers: hdrs() });
-                      if (!res.ok) throw new Error('导出失败 ' + res.status);
-                      const blob = await res.blob();
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = `乘务四组休假记录_${weekBatch.week_start.slice(0,4)}.xlsx`;
-                      document.body.appendChild(a); a.click();
-                      document.body.removeChild(a); URL.revokeObjectURL(url);
-                    } catch (e) { alert(String(e.message || e)); }
-                  }}
-                  style={{flex:1,padding:'8px 0',borderRadius:8,fontSize:12,fontWeight:700,cursor:'pointer',
-                    background:'rgba(232,167,38,0.16)',border:'1px solid rgba(232,167,38,0.5)',color:'#e8a726'}}>
-                  ⬇ 导出Excel
-                </button>
-              </div>
-              {weekBatch.reported_at && (
-                <div style={{fontSize:10.5,color:'#5cc27c',marginTop:8,textAlign:'center'}}>
-                  已于 {weekBatch.reported_at} 报车场组
-                </div>
+                  {/* 预览区 */}
+                  <div style={{marginBottom:9}}>
+                    <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:5}}>
+                      <span style={{fontSize:10.5,color:'var(--muted)'}}>
+                        {bdMode==='report' ? '发给车场组班组长' : '报给考勤员（一人一行）'}
+                      </span>
+                      <button onClick={()=>{
+                          const t = bdMode==='report' ? weekBatch.text : weekBatch.attendance_text;
+                          navigator.clipboard.writeText(t||'').then(()=>{
+                            setCopiedWhich(bdMode);
+                            setTimeout(()=>setCopiedWhich(''), 1800);
+                          });
+                        }}
+                        style={{marginLeft:'auto',padding:'3px 10px',borderRadius:6,fontSize:10.5,cursor:'pointer',
+                          background:'rgba(91,155,250,0.16)',border:'1px solid rgba(91,155,250,0.45)',color:'#7ec8f0'}}>
+                        {copiedWhich===bdMode ? '✓ 已复制' : '复制'}
+                      </button>
+                    </div>
+                    <pre style={{
+                      margin:0,padding:'9px 10px',borderRadius:8,fontSize:10.5,lineHeight:1.75,
+                      background:'var(--card-deep)',border:'1px solid var(--border)',
+                      color:'var(--text)',whiteSpace:'pre-wrap',wordBreak:'break-all',
+                      maxHeight:200,overflowY:'auto',fontFamily:'inherit',
+                    }}>
+                      {bdMode==='report'
+                        ? (weekBatch.text || '（空）')
+                        : (weekBatch.attendance_text || '（空）')}
+                    </pre>
+                    {bdMode==='attendance' && (
+                      <div style={{fontSize:9.5,color:'var(--muted)',marginTop:4,lineHeight:1.6}}>
+                        共 {weekBatch.attendance_lines?.length || 0} 行
+                        {weekBatch.attendance_lines?.some(l=>l.includes('年12月')) ? '（含跨月拆段）' : ''}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 操作 */}
+                  <div style={{display:'flex',gap:7}}>
+                    {!weekBatch.reported_at && (
+                      <button onClick={markReported}
+                        style={{flex:1,padding:'8px 0',borderRadius:8,fontSize:12,fontWeight:700,cursor:'pointer',
+                          background:'rgba(92,194,124,0.18)',border:'1px solid rgba(92,194,124,0.5)',color:'#5cc27c'}}>
+                        标记已报
+                      </button>
+                    )}
+                    <button onClick={async () => {
+                        try {
+                          const base = (typeof window !== 'undefined' && window.__API_BASE__) || '';
+                          const res = await fetch(`${base}/api/leave/export?year=${weekBatch.week_start.slice(0,4)}`, { headers: hdrs() });
+                          if (!res.ok) throw new Error('导出失败 ' + res.status);
+                          const blob = await res.blob();
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `乘务四组休假记录_${weekBatch.week_start.slice(0,4)}.xlsx`;
+                          document.body.appendChild(a); a.click();
+                          document.body.removeChild(a); URL.revokeObjectURL(url);
+                        } catch (e) { alert(String(e.message || e)); }
+                      }}
+                      style={{flex:1,padding:'8px 0',borderRadius:8,fontSize:12,fontWeight:700,cursor:'pointer',
+                        background:'rgba(232,167,38,0.16)',border:'1px solid rgba(232,167,38,0.5)',color:'#e8a726'}}>
+                      ⬇ 导出Excel
+                    </button>
+                  </div>
+                  {weekBatch.reported_at && (
+                    <div style={{fontSize:10.5,color:'#5cc27c',marginTop:8,textAlign:'center'}}>
+                      已于 {weekBatch.reported_at} 报车场组
+                    </div>
+                  )}
+                </>
               )}
-            </>
-          )}
+            </WeekPanel>
+          </div>
         </div>
+
 
         {/* ══ 顶班对接（老韩 2026-11-25）══
             按条标记「这个人这周的顶班我跟车场组对好了」，
