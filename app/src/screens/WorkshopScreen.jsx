@@ -26,6 +26,15 @@ function WorkshopScreen({ user, onBack }) {
   // 成员操作弹窗
   const [memberModal, setMemberModal] = useState(null);
   const [memberInfoModal, setMemberInfoModal] = useState(null);   // 点名字看详情（只读）
+
+  // 关闭调期/对调面板：如果是从「调组员」里点进来的，回到调组员，省得重新点一次
+  // （必须放在组件顶层 —— 之前在 memberEditModal 的 IIFE 里定义，
+  //   而调用它的 JSX 在更前面，作用域不通，点「确认移过去」会报 is not defined）
+  const closeMemberModal = () => {
+    const back = memberModal?.returnToEdit;
+    setMemberModal(null);
+    if (back) setMemberEditModal(back);
+  };
   // {planId, staffId, staffName, isAdded, step:'pick-date'|'pick-action'|'pick-member'|'zhxh_pick'|'zhxh_confirm', dates:[], target:null, swapCandidates:[]}
   // 整体对调弹窗
   const [swapPlanModal, setSwapPlanModal] = useState(null);
@@ -1287,11 +1296,6 @@ function WorkshopScreen({ user, onBack }) {
         };
         // 关闭面板时把本次的人员调整合并成一条钉钉通知（不等 8 秒自动发）
         // 关闭调期/对调面板后的收尾：如果是从「调组员」进来的，回到那个弹窗
-        const closeMemberModal = () => {
-          const back = memberModal?.returnToEdit;
-          setMemberModal(null);
-          if (back) setMemberEditModal(back);
-        };
         const finishAndClose = async () => {
           await apiJson('/api/admin/training-plan/member-notify',{method:'POST',headers:hdrs(),body:JSON.stringify({plan_id:p.id})}).catch(()=>null);
           setMemberEditModal(null);
