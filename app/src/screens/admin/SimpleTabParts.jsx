@@ -19,6 +19,7 @@ import { apiJson } from "../../shared.jsx";
 /** 休假审批：周报批清单 + 待批列表 + 驳回弹窗 */
 export function LeaveTab({
   weekBatch, weekLoading, weekAnchor, setWeekAnchor,
+  weekView, switchWeekView,
   leavePending, leavePendLoading, loadLeavePending,
   rejectModal, setRejectModal, rejectReason, setRejectReason,
   reviewLeave, loadWeekBatch, hdrs,
@@ -34,7 +35,7 @@ export function LeaveTab({
       <div style={{padding:'0 2px'}}>
         {/* ══ 周报批清单 ══ */}
         <div style={{background:'var(--card)',border:'1px solid var(--border)',borderRadius:11,padding:'11px 13px',marginBottom:12}}>
-          <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:9}}>
+          <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:9,flexWrap:'wrap'}}>
             <span style={{fontSize:12.5,fontWeight:700,color:'var(--text)'}}>周报批清单</span>
             {weekBatch && (
               <span style={{fontSize:10.5,color:'var(--muted)'}}>
@@ -45,18 +46,37 @@ export function LeaveTab({
               <span style={{fontSize:9.5,padding:'1px 6px',borderRadius:5,
                 background:'rgba(92,194,124,0.16)',border:'1px solid rgba(92,194,124,0.5)',color:'#5cc27c'}}>已报</span>
             )}
+            {/* 本周/下周切换（老韩 2026-12-01）：本周的紧急申请要能立刻看到 */}
+            <div style={{marginLeft:'auto',display:'flex',gap:2,alignItems:'center'}}>
+              {[['this','本周'],['next','下周']].map(([k,label])=>{
+                const on = weekView===k;
+                return (
+                  <button key={k} onClick={()=>switchWeekView(k)}
+                    style={{padding:'3px 9px',borderRadius:6,fontSize:11,cursor:'pointer',
+                      fontWeight:on?700:400,
+                      background:on?'rgba(91,155,250,0.18)':'transparent',
+                      border:`1px solid ${on?'rgba(91,155,250,0.55)':'var(--border)'}`,
+                      color:on?'#7ec8f0':'var(--muted)'}}>
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div style={{display:'flex',gap:6,marginBottom:10,flexWrap:'wrap'}}>
-            <input type="date" value={weekAnchor} onChange={e=>{setWeekAnchor(e.target.value); if(e.target.value) loadWeekBatch(e.target.value);}}
-              style={{flex:'1 1 120px',fontSize:11.5,padding:'6px 8px',borderRadius:7,
-                background:'var(--card-deep)',border:'1px solid var(--border)',color:'var(--text)',fontFamily:'var(--font)'}}/>
-            <button onClick={()=>loadWeekBatch(undefined)}
-              style={{fontSize:11.5,padding:'6px 12px',borderRadius:7,background:'rgba(91,155,250,0.16)',
-                border:'1px solid rgba(91,155,250,0.5)',color:'#7ec8f0',cursor:'pointer',fontWeight:600}}>
-              {weekBatch ? '刷新' : '加载下周'}
-            </button>
-          </div>
+          {/* 日期选择器只在下周视图出现；本周固定按本周一取 */}
+          {weekView==='next' && (
+            <div style={{display:'flex',gap:6,marginBottom:10,flexWrap:'wrap'}}>
+              <input type="date" value={weekAnchor} onChange={e=>{setWeekAnchor(e.target.value); if(e.target.value) loadWeekBatch(e.target.value);}}
+                style={{flex:'1 1 120px',fontSize:11.5,padding:'6px 8px',borderRadius:7,
+                  background:'var(--card-deep)',border:'1px solid var(--border)',color:'var(--text)',fontFamily:'var(--font)'}}/>
+              <button onClick={()=>loadWeekBatch(undefined)}
+                style={{fontSize:11.5,padding:'6px 12px',borderRadius:7,background:'rgba(91,155,250,0.16)',
+                  border:'1px solid rgba(91,155,250,0.5)',color:'#7ec8f0',cursor:'pointer',fontWeight:600}}>
+                {weekBatch ? '刷新' : '加载下周'}
+              </button>
+            </div>
+          )}
 
           {weekLoading && <div style={{fontSize:11.5,color:'var(--muted)',padding:'14px 0',textAlign:'center'}}>加载中…</div>}
 

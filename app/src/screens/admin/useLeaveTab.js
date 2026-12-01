@@ -22,6 +22,9 @@ export function useLeaveTab({ hdrs }) {
   const [weekBatch, setWeekBatch] = useState(null);
   const [weekLoading, setWeekLoading] = useState(false);
   const [weekAnchor, setWeekAnchor] = useState('');   // 空=默认下周
+  // 本周 / 下周 切换（老韩 2026-12-01：本周的紧急申请要能立刻看到，
+  // 否则周四、周五排顶班得回首页日历翻）。'this' | 'next'
+  const [weekView, setWeekView] = useState('this');
 
   // 驳回弹窗
   const [rejectModal, setRejectModal] = useState(null);
@@ -34,6 +37,22 @@ export function useLeaveTab({ hdrs }) {
       .then(d => { if (d?.error) alert('加载失败：' + d.error); else setWeekBatch(d); })
       .catch(e => alert('加载失败：' + e))
       .finally(() => setWeekLoading(false));
+  };
+
+  // 本周一的日期字符串（本地时区，不用 toISOString，避免差一天）
+  const mondayOfThisWeek = () => {
+    const d = new Date();
+    const day = (d.getDay() + 6) % 7;              // 周一=0
+    d.setDate(d.getDate() - day);
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  };
+
+  // 切换本周/下周。不传日期就按视图算：本周=本周一，下周=接口默认（不传 week）
+  const switchWeekView = (view) => {
+    setWeekView(view);
+    setWeekAnchor('');
+    loadWeekBatch(view === 'this' ? mondayOfThisWeek() : undefined);
   };
 
   const markReported = async () => {
@@ -88,6 +107,7 @@ export function useLeaveTab({ hdrs }) {
     weekBatch, setWeekBatch,
     weekLoading, setWeekLoading,
     weekAnchor, setWeekAnchor,
+    weekView, switchWeekView,
     rejectModal, setRejectModal,
     rejectReason, setRejectReason,
     loadWeekBatch,
