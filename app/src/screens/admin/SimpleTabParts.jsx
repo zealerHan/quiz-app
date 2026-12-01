@@ -25,11 +25,13 @@ import { apiJson } from "../../shared.jsx";
 function WeekPanel({ batch, tone, tag, tagNote, children }) {
   return (
     <div style={{
-      border:`1px solid ${tone.b}`, borderLeft:`3px solid ${tone.b}`,
+      border:`1.5px solid ${tone.b}`, borderLeft:`4px solid ${tone.strong}`,
       background:tone.bg, borderRadius:9, padding:'9px 11px',
+      boxShadow:`inset 0 0 0 1px ${tone.glow}`,
     }}>
       <div style={{display:'flex',alignItems:'center',gap:7,marginBottom:batch?8:3,flexWrap:'wrap'}}>
-        <span style={{fontSize:11.5,fontWeight:800,color:tone.fg}}>{tag}</span>
+        <span style={{fontSize:11,fontWeight:800,color:'#0d1b2a',
+          background:tone.strong,padding:'2px 8px',borderRadius:5,letterSpacing:0.5}}>{tag}</span>
         {batch && (
           <span style={{fontSize:10.5,color:'var(--muted)'}}>
             {batch.week_start.slice(5)} ~ {batch.week_end.slice(5)}
@@ -135,7 +137,7 @@ export function LeaveTab({
           {/* 本周（蓝）— 排顶班用，紧急申请要能立刻看到 */}
           <WeekPanel
             batch={thisWeekBatch}
-            tone={{b:'rgba(91,155,250,0.55)', bg:'rgba(91,155,250,0.07)', fg:'#7ec8f0'}}
+            tone={{b:'rgba(91,155,250,0.85)', strong:'#5b9bfa', bg:'rgba(91,155,250,0.13)', fg:'#7ec8f0', glow:'rgba(91,155,250,0.10)'}}
             tag="本周" tagNote="排顶班看这里"
             emptyText="本周无已批准的休假"
           >
@@ -146,7 +148,7 @@ export function LeaveTab({
           <div style={{marginTop:10}}>
             <WeekPanel
               batch={weekBatch}
-              tone={{b:'rgba(92,194,124,0.55)', bg:'rgba(92,194,124,0.07)', fg:'#5cc27c'}}
+              tone={{b:'rgba(92,194,124,0.85)', strong:'#5cc27c', bg:'rgba(92,194,124,0.13)', fg:'#5cc27c', glow:'rgba(92,194,124,0.10)'}}
               tag="下周" tagNote="报车场组用"
               emptyText="下周无已批准的休假"
             >
