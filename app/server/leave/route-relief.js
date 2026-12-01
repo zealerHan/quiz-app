@@ -181,8 +181,11 @@ router.post('/api/leave/:id/relief-done', adminAuth, async (req, res) => {
     const peakDays = perDay.filter(d => d.count === peak && peak > 0);
 
     // 已对接 / 未对接（按周：这一周的账优先，没有则回落老字段）
-    const done = weekRows.filter(r => r.w_done_by || r.relief_done_by);
-    const todo = weekRows.filter(r => !(r.w_done_by || r.relief_done_by));
+    // 老字段同样按时间戳归周，避免跨周记录串账
+    const legacyWeekOf = (r) => r.relief_done_at ? mondayOf(String(r.relief_done_at).slice(0, 10)) : null;
+    const isDone = (r) => !!(r.w_done_by || (r.relief_done_by && legacyWeekOf(r) === weekStart));
+    const done = weekRows.filter(isDone);
+    const todo = weekRows.filter(r => !isDone(r));
     // 让下面的推送文案取到当前周的对接人和时间
     for (const r of weekRows) {
       if (r.w_done_by) { r.relief_done_by = r.w_done_by; r.relief_done_at = r.w_done_at; }
@@ -293,10 +296,15 @@ router.get('/api/leave/week-relief', adminAuth, (req, res) => {
       peak,
       per_day: perDay,
       records: rows.map(r => {
-        // 按周记录优先；没有则回落到老字段（历史数据）
-        const by = r.w_done_by || r.relief_done_by || null;
-        const at = r.w_done_at || r.relief_done_at || null;
-        // 跨周的记录，若只有老字段、且本周不是它的首周，提示可能需要重对
+        // 按周记录优先。老字段只在「当时对的就是这一周」时才算数——
+        // 否则跨周的记录会出现「下周撤销了，却因为上周的历史标记又显示已对接」。
+        // 老字段没有周信息，所以用它的时间戳反推：落在哪一周就是哪一周的账。
+        const legacyWeek = r.relief_done_at
+          ? mondayOf(String(r.relief_done_at).slice(0, 10))
+          : null;
+        const legacyValid = !!r.relief_done_by && legacyWeek === weekStart;
+        const by = r.w_done_by || (legacyValid ? r.relief_done_by : null);
+        const at = r.w_done_at || (legacyValid ? r.relief_done_at : null);
         const crossWeek = r.start_date < weekStart;
         return {
           id: r.id,
@@ -311,10 +319,14 @@ router.get('/api/leave/week-relief', adminAuth, (req, res) => {
           relief_done_at: at,
           relief_note: r.w_note || r.relief_note || null,
           week_scoped: !!r.w_done_by,   // true=按周记的账
+          legacy: legacyValid,          // true=靠老字段推出来的
           cross_week: crossWeek,        // 从上周延续过来的
         };
       }),
-      todo: rows.filter(r => !(r.w_done_by || r.relief_done_by)).map(r => r.real_name || r.name),
+      todo: rows.filter(r => {
+        const lw = r.relief_done_at ? mondayOf(String(r.relief_done_at).slice(0, 10)) : null;
+        return !(r.w_done_by || (r.relief_done_by && lw === weekStart));
+      }).map(r => r.real_name || r.name),
     });
   } catch (e) { serverError(res, e, 'leave'); }
 });
