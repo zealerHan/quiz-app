@@ -25,6 +25,7 @@ function WorkshopScreen({ user, onBack }) {
   const [lunKongConfirm, setLunKongConfirm] = useState(null); // {planId, prevType, noteInput}
   // 成员操作弹窗
   const [memberModal, setMemberModal] = useState(null);
+  const [memberInfoModal, setMemberInfoModal] = useState(null);   // 点名字看详情（只读）
   // {planId, staffId, staffName, isAdded, step:'pick-date'|'pick-action'|'pick-member'|'zhxh_pick'|'zhxh_confirm', dates:[], target:null, swapCandidates:[]}
   // 整体对调弹窗
   const [swapPlanModal, setSwapPlanModal] = useState(null);
@@ -906,9 +907,9 @@ function WorkshopScreen({ user, onBack }) {
                                           await handleMemberClick(m, p, evMap2, mpi2, ci2, allM2);
                                           return;
                                         }
-                                        if(!canEdit) return;
-                                        const otherDates = (plan.plans||[]).filter(x=>x.id!==p.id&&x.plan_type!=='轮空'&&x.plan_type!=='中旬会'&&x.group_id);
-                                        setMemberModal({planId:p.id,staffId:m.id,staffName:m.real_name||m.name,isAdded:isSwapped,step:'pick-date',dates:otherDates,target:null,swapCandidates:[]});
+                                        // 非补录模式：点名字只看详情，所有修改统一走「✎ 调组员」弹窗
+                                        // （2026-11-30 老韩要求：日程卡上的名字不再是操作入口）
+                                        setMemberInfoModal({staff:m, plan:p, confirmed});
                                       }} style={(() => {
                                         if (canRetro) return {padding:'2px 6px',borderRadius:4,fontSize:11,fontFamily:'inherit',cursor:'pointer',border:'1px solid var(--p-amber-56-a50)',background:'var(--p-amber-56-a08)',color:'var(--p-amber-56)',fontWeight:600};
                                         if (isSwapped) return {padding:'2px 6px',borderRadius:4,fontSize:11,fontFamily:'inherit',cursor:canEdit?'pointer':'default',border:'1px solid var(--blue)',background:'var(--p-blue-60-a15)',color:'var(--p-blue-68)',fontWeight:600};
@@ -916,13 +917,6 @@ function WorkshopScreen({ user, onBack }) {
                                         return {padding:'2px 6px',borderRadius:4,fontSize:11,fontFamily:'inherit',cursor:canEdit?'pointer':'default',border:'1px solid var(--p-red-71-a45)',background:'var(--p-red-71-a10)',color:'var(--p-red-82)',fontWeight:400};
                                       })()}>
                                         {confirmed ? '✓ ' : '○ '}{m.real_name||m.name}
-                                        {canEdit && <span onClick={async e=>{
-                                          e.stopPropagation();
-                                          if(!confirm(`将 ${m.real_name||m.name} 本期移出？`)) return;
-                                          const now2=logNow();
-                                          await api('/api/admin/training-plan/member-remove',{method:'POST',headers:hdrs(),body:JSON.stringify({plan_id:p.id,staff_id:m.id,action:'remove'})});
-                                          patchRow(p.id,{},`${now2} ${m.real_name||m.name} 本期移出`);
-                                        }} style={{marginLeft:3,color:'var(--p-red-71-a60)',fontWeight:700,fontSize:11,verticalAlign:'middle',cursor:'pointer'}}>×</span>}
                                       </button>
                                     ) : (
                                       <span key={i} style={{display:'inline-block',width:28,height:20,border:'1px dashed var(--p-blue-55-a45)',borderRadius:4,background:'var(--p-navy-22-a20)'}}/>
@@ -941,7 +935,7 @@ function WorkshopScreen({ user, onBack }) {
                                         await api('/api/admin/training-plan/member-remove',{method:'POST',headers:hdrs(),body:JSON.stringify({plan_id:p.id,staff_id:f.staff_id,action:'remove'})});
                                         patchRow(p.id,{},`${now2} ${f.real_name||f.name} 取消本次回段`);
                                       }} style={{padding:'1px 5px',borderRadius:4,fontSize:11,fontFamily:'inherit',cursor:'pointer',border:'1px solid var(--p-indigo-85-a40)',background:'var(--p-indigo-85-a08)',color:'var(--p-indigo-85)'}}>
-                                        {f.real_name||f.name} ×
+                                        {f.real_name||f.name}
                                       </button>
                                     ) : (
                                       <span key={fi} style={{color:'var(--p-indigo-85)'}}>{f.real_name||f.name}</span>
@@ -1112,7 +1106,7 @@ function WorkshopScreen({ user, onBack }) {
                   const {planId,staffId,target} = memberModal;
                   const now2=logNow();
                   const r=await apiJson('/api/admin/training-plan/member-postpone',{method:'POST',headers:hdrs(),body:JSON.stringify({from_plan_id:planId,to_plan_id:target.id,staff_id:staffId,note:`${now2} ${memberModal.staffName}延后至${target.shift_date?.slice(5)}`})}).catch(()=>null);
-                  if(r?.ok){setMemberModal(null);flashCard(planId);load(month);}
+                  if(r?.ok){closeMemberModal();flashCard(planId);load(month);}
                   else alert(r?.error||'操作失败');
                 }} style={{padding:'11px 14px',borderRadius:8,border:'1px solid var(--p-amber-56-a40)',background:'var(--p-amber-56-a08)',color:'var(--p-amber-56)',fontFamily:'inherit',fontSize:13,fontWeight:600,cursor:'pointer',textAlign:'left'}}>
                   单独移过去（延后）
@@ -1156,7 +1150,7 @@ function WorkshopScreen({ user, onBack }) {
                   const {planId,staffId,target,swapTarget} = memberModal;
                   const now2=logNow();
                   const r=await apiJson('/api/admin/training-plan/member-swap',{method:'POST',headers:hdrs(),body:JSON.stringify({plan_id_a:planId,staff_id_a:staffId,plan_id_b:target.id,staff_id_b:swapTarget.id,note:`${now2} ${memberModal.staffName}↔${swapTarget.real_name||swapTarget.name}`})}).catch(()=>null);
-                  if(r?.ok){setMemberModal(null);flashCard(planId);load(month);}
+                  if(r?.ok){closeMemberModal();flashCard(planId);load(month);}
                   else alert(r?.error||'操作失败');
                 }} style={{flex:2,padding:'9px',borderRadius:7,border:'none',background:'linear-gradient(135deg,var(--p-navy-25),var(--p-blue-53))',color:'var(--text)',fontFamily:'inherit',fontSize:13,fontWeight:600,cursor:'pointer',opacity:memberModal.swapTarget?1:0.4}}>
                   确认互换
@@ -1230,6 +1224,42 @@ function WorkshopScreen({ user, onBack }) {
         </div>
       )}
 
+      {/* 组员详情（点名字打开，只读；2026-11-30 老韩要求：日程卡上的名字只负责看，改人统一走「调组员」） */}
+      {memberInfoModal && (() => {
+        const { staff: sm, plan: sp, confirmed } = memberInfoModal;
+        const stName = sm.real_name || sm.name;
+        const isFixed = (plan.fixedStaff||[]).some(f=>String(f.staff_id)===String(sm.id));
+        const isAdded = (sp.memberOverrides?.added||[]).some(a=>String(a.id||a.staff_id)===String(sm.id));
+        const row = (label, value, color) => (
+          <div style={{display:'flex',justifyContent:'space-between',gap:12,padding:'7px 0',borderBottom:'1px solid var(--border)'}}>
+            <span style={{fontSize:12,color:'var(--muted)',flexShrink:0}}>{label}</span>
+            <span style={{fontSize:12,color:color||'var(--text)',textAlign:'right'}}>{value}</span>
+          </div>
+        );
+        return (
+          <div style={{position:'fixed',inset:0,background:'var(--p-black-00-a80)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:225,padding:16}} onClick={()=>setMemberInfoModal(null)}>
+            <div onClick={e=>e.stopPropagation()} style={{background:'var(--p-navy-16)',borderRadius:12,width:'100%',maxWidth:340,maxHeight:'80vh',display:'flex',flexDirection:'column'}}>
+              <div style={{padding:'13px 16px',borderBottom:'1px solid var(--border)',display:'flex',alignItems:'center',justifyContent:'space-between'}}>
+                <div style={{fontWeight:700,fontSize:15,color:'var(--text)'}}>{stName}</div>
+                <button onClick={()=>setMemberInfoModal(null)} style={{background:'none',border:'none',color:'var(--muted)',fontSize:20,cursor:'pointer',lineHeight:1}}>×</button>
+              </div>
+              <div style={{flex:1,overflowY:'auto',padding:'4px 16px 12px'}}>
+                {row('培训日期', `${sp.shift_date}`)}
+                {row('小组', sp.group?.name || sp.plan_type || '—')}
+                {row('地点', sp.location || '—')}
+                {row('教员', sp.instructor_name || '—')}
+                {row('班组长', sp.leader_name || '—')}
+                {row('身份', isFixed ? '固定人员' : isAdded ? '换入' : '本组成员', isFixed ? 'var(--p-indigo-85)' : isAdded ? 'var(--p-blue-68)' : null)}
+                {row('确认状态', confirmed ? '✓ 已确认' : '○ 未确认', confirmed ? 'var(--p-green-58)' : 'var(--p-red-82)')}
+              </div>
+              <div style={{padding:'10px 16px 14px',borderTop:'1px solid var(--border)',fontSize:11,color:'var(--muted)',lineHeight:1.6}}>
+                要换人、调期或移出，请关掉这里，点日程卡上的「✎ 调组员」。
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* 人员调整面板（方案B 双列表：本期 / 全员可加入） */}
       {memberEditModal && (() => {
         const p = (plan.plans||[]).find(x => String(x.id) === String(memberEditModal.planId));
@@ -1256,6 +1286,12 @@ function WorkshopScreen({ user, onBack }) {
           if (r?.ok){ flashCard(p.id); load(month); } else alert(r?.error||'操作失败');
         };
         // 关闭面板时把本次的人员调整合并成一条钉钉通知（不等 8 秒自动发）
+        // 关闭调期/对调面板后的收尾：如果是从「调组员」进来的，回到那个弹窗
+        const closeMemberModal = () => {
+          const back = memberModal?.returnToEdit;
+          setMemberModal(null);
+          if (back) setMemberEditModal(back);
+        };
         const finishAndClose = async () => {
           await apiJson('/api/admin/training-plan/member-notify',{method:'POST',headers:hdrs(),body:JSON.stringify({plan_id:p.id})}).catch(()=>null);
           setMemberEditModal(null);
@@ -1274,10 +1310,29 @@ function WorkshopScreen({ user, onBack }) {
               <div style={{flex:1,overflowY:'auto',padding:'12px 16px'}}>
                 <div style={{fontSize:11,color:'var(--p-blue-68)',fontWeight:700,marginBottom:6}}>本期人员（{current.length}）</div>
                 {current.length===0 && <div style={{fontSize:11,color:'var(--muted)',marginBottom:8}}>暂无人员</div>}
+                {/* 每人一行：左名字，右两个大按钮（2026-11-30 老韩：手机上要能点得到，
+                    所以按钮最小 30px 高、左右 padding 10px，不再是 11px 的小字）。
+                    「换人/调期」= 原来点名字弹出的调期流程；「移除」= 原来名字后面的 ×。 */}
                 {current.map(c=>(
-                  <div key={'c'+c.id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'7px 10px',borderRadius:7,background:'var(--p-navy-07-a40)',border:'1px solid var(--border)',marginBottom:4}}>
-                    <span style={{fontSize:12,color:'var(--text)'}}>{c.real_name}{c.isAdded?<span style={{color:'var(--p-blue-68)',marginLeft:4,fontSize:11}}>换入</span>:c.isFixed?<span style={{color:'var(--p-indigo-85)',marginLeft:4,fontSize:11}}>固定</span>:null}</span>
-                    <button onClick={()=>doOp(c.id,'remove')} style={{fontSize:11,color:'var(--p-red-71)',background:'none',border:'1px solid var(--p-red-71-a40)',borderRadius:5,padding:'2px 8px',cursor:'pointer',fontFamily:'inherit'}}>移除</button>
+                  <div key={'c'+c.id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,padding:'6px 10px',borderRadius:7,background:'var(--p-navy-07-a40)',border:'1px solid var(--border)',marginBottom:4}}>
+                    <span style={{fontSize:13,color:'var(--text)',minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+                      {c.real_name}
+                      {c.isAdded?<span style={{color:'var(--p-blue-68)',marginLeft:4,fontSize:10}}>换入</span>:c.isFixed?<span style={{color:'var(--p-indigo-85)',marginLeft:4,fontSize:10}}>固定</span>:null}
+                    </span>
+                    <div style={{display:'flex',gap:6,flexShrink:0}}>
+                      <button onClick={()=>{
+                        // 调期/对调：复用原来「点名字」的流程，只是入口挪到这里
+                        const otherDates = (plan.plans||[]).filter(x=>x.id!==p.id&&x.plan_type!=='轮空'&&x.plan_type!=='中旬会'&&x.group_id);
+                        // 记住当前弹窗信息，调期完自动回到这里（不然用户还得重新点一次「调组员」）
+                        setMemberEditModal(null);
+                        setMemberModal({
+                          planId:p.id, staffId:c.id, staffName:c.real_name, isAdded:!!c.isAdded,
+                          step:'pick-date', dates:otherDates, target:null, swapCandidates:[],
+                          returnToEdit:{planId:p.id, shiftDate:memberEditModal.shiftDate, groupName:memberEditModal.groupName},
+                        });
+                      }} style={{fontSize:12,padding:'6px 10px',borderRadius:6,border:'1px solid var(--p-blue-68-a45)',background:'var(--p-blue-60-a12)',color:'var(--p-blue-68)',cursor:'pointer',fontFamily:'inherit',fontWeight:600,minHeight:30}}>换人</button>
+                      <button onClick={()=>doOp(c.id,'remove')} style={{fontSize:12,padding:'6px 10px',borderRadius:6,border:'1px solid var(--p-red-71-a40)',background:'var(--p-red-71-a08)',color:'var(--p-red-71)',cursor:'pointer',fontFamily:'inherit',fontWeight:600,minHeight:30}}>移除</button>
+                    </div>
                   </div>
                 ))}
                 {removedList.length>0 && (<>
@@ -1285,7 +1340,7 @@ function WorkshopScreen({ user, onBack }) {
                   {removedList.map(c=>(
                     <div key={'r'+c.id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'7px 10px',borderRadius:7,background:'var(--p-slate-08-a30)',border:'1px solid var(--p-slate-39-a30)',marginBottom:4}}>
                       <span style={{fontSize:12,color:'var(--p-slate-46)',textDecoration:'line-through'}}>{c.real_name}</span>
-                      <button onClick={()=>doOp(c.id,'restore')} style={{fontSize:11,color:'var(--green)',background:'none',border:'1px solid var(--p-green-45-a40)',borderRadius:5,padding:'2px 8px',cursor:'pointer',fontFamily:'inherit'}}>恢复</button>
+                      <button onClick={()=>doOp(c.id,'restore')} style={{fontSize:12,color:'var(--green)',background:'var(--p-green-45-a08)',border:'1px solid var(--p-green-45-a40)',borderRadius:6,padding:'6px 10px',cursor:'pointer',fontFamily:'inherit',fontWeight:600,minHeight:30}}>恢复</button>
                     </div>
                   ))}
                 </>)}
@@ -1294,7 +1349,7 @@ function WorkshopScreen({ user, onBack }) {
                 {pool.map(s=>(
                   <div key={'p'+s.id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'7px 10px',borderRadius:7,background:'var(--p-navy-07-a40)',border:'1px solid var(--border)',marginBottom:4}}>
                     <span style={{fontSize:12,color:'var(--text)'}}>{s.real_name||s.name}</span>
-                    <button onClick={()=>doOp(s.id,'add')} style={{fontSize:11,color:'var(--green)',background:'none',border:'1px solid var(--p-green-45-a40)',borderRadius:5,padding:'2px 8px',cursor:'pointer',fontFamily:'inherit'}}>＋ 加入</button>
+                    <button onClick={()=>doOp(s.id,'add')} style={{fontSize:12,color:'var(--green)',background:'var(--p-green-45-a08)',border:'1px solid var(--p-green-45-a40)',borderRadius:6,padding:'6px 10px',cursor:'pointer',fontFamily:'inherit',fontWeight:600,minHeight:30}}>＋ 加入</button>
                   </div>
                 ))}
               </div>
