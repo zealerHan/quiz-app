@@ -491,12 +491,14 @@ export function ReliefBlock({ hdrs, thisWeekStart, nextWeekStart }) {
   };
   useEffect(() => { load(); }, [thisWeekStart, nextWeekStart]);
 
-  const mark = async (rec) => {
+  // 按周记账（老韩 2026-12-01）：跨周的休假本周、下周要各自对一次，
+  // 所以必须把「对的是哪一周」传上去，否则一处打勾两处都变绿。
+  const mark = async (rec, weekStart) => {
     setBusy(true);
     try {
       await apiJson(`/api/leave/${rec.id}/relief-done`, {
         method: 'POST', headers: hdrs(),
-        body: JSON.stringify({ note: '' }),
+        body: JSON.stringify({ note: '', week_start: weekStart }),
       });
       load();
     } catch (e) { alert(String(e.message || e)); }
@@ -599,11 +601,14 @@ function ReliefWeek({ data, tag, tone, tagNote, busy, mark, shiftColor }) {
                   {r.leave_type}
                 </span>
                 <span style={{color:'var(--muted)',fontSize:10}}>{r.start.slice(5)} ~ {r.end.slice(5)}</span>
+                {r.cross_week && !done && (
+                  <span style={{fontSize:9,color:'#e8a726'}}>跨周续休</span>
+                )}
                 <span style={{marginLeft:'auto'}}>
                   {done ? (
                     <span style={{fontSize:10,color:'#5cc27c'}}>✓ {r.relief_done_by} {r.relief_done_at?.slice(11,16)}</span>
                   ) : (
-                    <button disabled={busy} onClick={() => mark(r)} style={{
+                    <button disabled={busy} onClick={() => mark(r, data.week_start)} style={{
                       padding:'4px 10px',borderRadius:6,fontSize:10,cursor:'pointer',fontWeight:700,
                       background:'rgba(92,194,124,0.16)',border:'1px solid rgba(92,194,124,0.5)',color:'#5cc27c'}}>
                       ✓ 已与车场组对接

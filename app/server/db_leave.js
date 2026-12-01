@@ -69,6 +69,21 @@ CREATE TABLE IF NOT EXISTS leave_records (
 })();
 
 db.exec(`
+-- 顶班对接：按「周」分别记账（老韩 2026-12-01 定）
+-- 为什么不能复用 leave_records.relief_done_by：那是整条记录的开关。
+-- 韩思成 12-03~12-10 横跨两周，本周和下周的顶班是两回事，
+-- 要分别跟车场组确认。所以按 (记录, 周) 建唯一键，互不影响。
+-- 旧字段 relief_done_by 保留不动，作为「这条记录至少对过一周」的历史依据。
+CREATE TABLE IF NOT EXISTS leave_relief_weeks (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  record_id   INTEGER NOT NULL,
+  week_start  TEXT NOT NULL,            -- 该周周一，如 2026-12-07
+  done_by     TEXT,                     -- 谁对好的（登录人姓名）
+  done_at     TEXT,
+  note        TEXT,
+  UNIQUE(record_id, week_start)
+);
+
 CREATE TABLE IF NOT EXISTS leave_batches (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   week_key      TEXT UNIQUE NOT NULL,   -- 如 2026-W48

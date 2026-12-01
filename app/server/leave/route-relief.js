@@ -94,6 +94,11 @@ router.post('/api/leave/:id/relief-done', adminAuth, async (req, res) => {
     const who = String(req.adminName || '管理员').trim().slice(0, 20);
     const note = String(req.body?.note || '').trim().slice(0, 200);
     const undo = req.body?.undo === true;
+    // 按周记账（老韩 2026-12-01）：前端传 week_start 指明「对的是哪一周」。
+    // 跨周记录本周、下周各自独立，不会一处打勾两处都绿。
+    // 不传则退回老行为（整条记录一个开关），保证旧调用方不会坏。
+    const weekStartParam = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.week_start || ''))
+      ? mondayOf(req.body?.week_start) : null;
 
     const rec = db.prepare(`
       SELECT l.*, s.real_name, s.name FROM leave_records l
@@ -107,30 +112,55 @@ router.post('/api/leave/:id/relief-done', adminAuth, async (req, res) => {
     const now = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).replace('T', ' ').slice(0, 19);
 
     if (undo) {
-      db.prepare(`UPDATE leave_records SET relief_done_by=NULL, relief_done_at=NULL, relief_note=NULL, updated_at=? WHERE id=?`)
-        .run(now, id);
-      return res.json({ ok: true, undone: true });
+      if (weekStartParam) {
+        // 只撤销这一周，不影响另一周
+        db.prepare(`DELETE FROM leave_relief_weeks WHERE record_id=? AND week_start=?`)
+          .run(id, weekStartParam);
+      } else {
+        db.prepare(`UPDATE leave_records SET relief_done_by=NULL, relief_done_at=NULL, relief_note=NULL, updated_at=? WHERE id=?`)
+          .run(now, id);
+        db.prepare(`DELETE FROM leave_relief_weeks WHERE record_id=?`).run(id);
+      }
+      return res.json({ ok: true, undone: true, week_start: weekStartParam });
     }
 
-    db.prepare(`UPDATE leave_records SET relief_done_by=?, relief_done_at=?, relief_note=?, updated_at=? WHERE id=?`)
-      .run(who, now, note || null, now, id);
+    if (weekStartParam) {
+      // 按周写：这一周记一条，另一周不受影响
+      db.prepare(`
+        INSERT INTO leave_relief_weeks (record_id, week_start, done_by, done_at, note)
+        VALUES (?,?,?,?,?)
+        ON CONFLICT(record_id, week_start) DO UPDATE SET
+          done_by=excluded.done_by, done_at=excluded.done_at, note=excluded.note
+      `).run(id, weekStartParam, who, now, note || null);
+      // 老字段只在第一次对接时补写，作为「这条记录被处理过」的历史痕迹
+      db.prepare(`UPDATE leave_records SET relief_done_by=COALESCE(relief_done_by,?), relief_done_at=COALESCE(relief_done_at,?), relief_note=COALESCE(relief_note,?), updated_at=? WHERE id=?`)
+        .run(who, now, note || null, now, id);
+    } else {
+      db.prepare(`UPDATE leave_records SET relief_done_by=?, relief_done_at=?, relief_note=?, updated_at=? WHERE id=?`)
+        .run(who, now, note || null, now, id);
+    }
 
     // ── 算整周顶班需求全景，推给办事情群 ──
     // 用哪一周：不能简单用 mondayOf(start_date)。
     // 例：谢安达 11-29(周日)~12-01，mondayOf('11-29') = 11-23，会算到上一周去，
     // 但实际他 11-30/12-01 两天在下一周，顶班也是在下一周一起安排的。
     // 规则：取「这条休假天数最多的那一周」；并列时取靠后的一周。
-    const weekStart = pickMainWeek(rec.start_date, rec.end_date);
+    // 推送哪一周：前端指定了 week_start 就用它（两周各对一次的场景必须这样），
+    // 否则沿用老规则 pickMainWeek（按天数最多的那周）。
+    const weekStart = weekStartParam || pickMainWeek(rec.start_date, rec.end_date);
     const weekEnd = addDaysStr(weekStart, 6);
 
     const weekRows = db.prepare(`
       SELECT l.id, l.staff_id, s.real_name, s.name, l.leave_type,
-             l.start_date, l.end_date, l.relief_done_by, l.relief_done_at
-      FROM leave_records l LEFT JOIN staff s ON s.id = l.staff_id
+             l.start_date, l.end_date, l.relief_done_by, l.relief_done_at,
+             w.done_by AS w_done_by, w.done_at AS w_done_at
+      FROM leave_records l
+      LEFT JOIN staff s ON s.id = l.staff_id
+      LEFT JOIN leave_relief_weeks w ON w.record_id = l.id AND w.week_start = ?
       WHERE l.start_date <= ? AND l.end_date >= ?
         AND l.status IN ('locked','reported','released','verified')
       ORDER BY l.start_date
-    `).all(weekEnd, weekStart);
+    `).all(weekStart, weekEnd, weekStart);
 
     // 逐日：谁休、几人
     const dayNames = ['一', '二', '三', '四', '五', '六', '日'];
@@ -150,9 +180,13 @@ router.post('/api/leave/:id/relief-done', adminAuth, async (req, res) => {
     const peak = Math.max(...perDay.map(d => d.count), 0);
     const peakDays = perDay.filter(d => d.count === peak && peak > 0);
 
-    // 已对接 / 未对接
-    const done = weekRows.filter(r => r.relief_done_by);
-    const todo = weekRows.filter(r => !r.relief_done_by);
+    // 已对接 / 未对接（按周：这一周的账优先，没有则回落老字段）
+    const done = weekRows.filter(r => r.w_done_by || r.relief_done_by);
+    const todo = weekRows.filter(r => !(r.w_done_by || r.relief_done_by));
+    // 让下面的推送文案取到当前周的对接人和时间
+    for (const r of weekRows) {
+      if (r.w_done_by) { r.relief_done_by = r.w_done_by; r.relief_done_at = r.w_done_at; }
+    }
 
     const md = (ds) => `${parseInt(ds.slice(5, 7))}月${parseInt(ds.slice(8))}日`;
     const lines = [];
@@ -219,15 +253,21 @@ router.get('/api/leave/week-relief', adminAuth, (req, res) => {
     const weekStart = req.query.week ? mondayOf(req.query.week) : addDaysStr(mondayOf(today), 7);
     const weekEnd = addDaysStr(weekStart, 6);
 
+    // 对接状态按「这一周」取，不是整条记录（老韩 2026-12-01）：
+    // 跨周记录（如 12-03~12-10）本周对完了，下周还要单独再对一次。
+    // 老字段 relief_done_by 仍作为兜底——历史数据只有那一个开关。
     const rows = db.prepare(`
       SELECT l.id, l.staff_id, s.real_name, s.name, l.leave_type,
              l.start_date, l.end_date, l.days, l.status,
-             l.relief_done_by, l.relief_done_at, l.relief_note
-      FROM leave_records l LEFT JOIN staff s ON s.id = l.staff_id
+             l.relief_done_by, l.relief_done_at, l.relief_note,
+             w.done_by AS w_done_by, w.done_at AS w_done_at, w.note AS w_note
+      FROM leave_records l
+      LEFT JOIN staff s ON s.id = l.staff_id
+      LEFT JOIN leave_relief_weeks w ON w.record_id = l.id AND w.week_start = ?
       WHERE l.start_date <= ? AND l.end_date >= ?
         AND l.status IN ('locked','reported','released','verified')
       ORDER BY l.start_date, s.real_name
-    `).all(weekEnd, weekStart);
+    `).all(weekStart, weekEnd, weekStart);
 
     const dayNames = ['一', '二', '三', '四', '五', '六', '日'];
     const perDay = [];
@@ -252,20 +292,29 @@ router.get('/api/leave/week-relief', adminAuth, (req, res) => {
       week_end: weekEnd,
       peak,
       per_day: perDay,
-      records: rows.map(r => ({
-        id: r.id,
-        staff_id: r.staff_id,
-        real_name: r.real_name || r.name || r.staff_id,
-        leave_type: r.leave_type,
-        start: r.start_date,
-        end: r.end_date,
-        days: r.days,
-        status: r.status,
-        relief_done_by: r.relief_done_by || null,
-        relief_done_at: r.relief_done_at || null,
-        relief_note: r.relief_note || null,
-      })),
-      todo: rows.filter(r => !r.relief_done_by).map(r => r.real_name || r.name),
+      records: rows.map(r => {
+        // 按周记录优先；没有则回落到老字段（历史数据）
+        const by = r.w_done_by || r.relief_done_by || null;
+        const at = r.w_done_at || r.relief_done_at || null;
+        // 跨周的记录，若只有老字段、且本周不是它的首周，提示可能需要重对
+        const crossWeek = r.start_date < weekStart;
+        return {
+          id: r.id,
+          staff_id: r.staff_id,
+          real_name: r.real_name || r.name || r.staff_id,
+          leave_type: r.leave_type,
+          start: r.start_date,
+          end: r.end_date,
+          days: r.days,
+          status: r.status,
+          relief_done_by: by,
+          relief_done_at: at,
+          relief_note: r.w_note || r.relief_note || null,
+          week_scoped: !!r.w_done_by,   // true=按周记的账
+          cross_week: crossWeek,        // 从上周延续过来的
+        };
+      }),
+      todo: rows.filter(r => !(r.w_done_by || r.relief_done_by)).map(r => r.real_name || r.name),
     });
   } catch (e) { serverError(res, e, 'leave'); }
 });
