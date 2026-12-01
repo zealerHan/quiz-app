@@ -1247,7 +1247,7 @@ function WorkshopScreen({ user, onBack }) {
                 {row('培训日期', `${sp.shift_date}`)}
                 {row('小组', sp.group?.name || sp.plan_type || '—')}
                 {row('地点', sp.location || '—')}
-                {row('教员', sp.instructor_name || '—')}
+                {row('教员', (sp.group?.instructor_name || '—') + (sp.instructor_overridden ? '（已替换）' : ''))}
                 {row('班组长', sp.leader_name || '—')}
                 {row('身份', isFixed ? '固定人员' : isAdded ? '换入' : '本组成员', isFixed ? 'var(--p-indigo-85)' : isAdded ? 'var(--p-blue-68)' : null)}
                 {row('确认状态', confirmed ? '✓ 已确认' : '○ 未确认', confirmed ? 'var(--p-green-58)' : 'var(--p-red-82)')}
