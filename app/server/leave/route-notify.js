@@ -18,6 +18,16 @@ const {
   DAILY_QUOTA, computeLeavePending,
 } = require('./common');
 
+// 休假日历图：钉钉 markdown 嵌图必须是公网匿名可访问的 URL，所以图落在 data/leave-charts 下，
+// 由 server/index.js 静态托管 /leave-charts。
+// ⚠️ 2026-12-01 这两个常量在从 routes/leave.js 拆分时漏搬，导致「窗口关闭提醒」必崩：
+//    ReferenceError: PUBLIC_BASE is not defined（线上实测）。
+//    凡是在这个文件里新增用到它们的函数，必须走这里，别再写临时 BASE。
+const path = require('path');
+const fs = require('fs');
+const CHART_DIR = path.join(__dirname, '..', '..', 'data', 'leave-charts');
+const PUBLIC_BASE = process.env.PUBLIC_URL || 'https://peixun.zealerhan.cn';
+
 
 
 // ══════════════════════════════════════════════════════════════
@@ -210,8 +220,7 @@ router.post('/api/leave/nudge', adminAuth, async (req, res) => {
           fs.mkdirSync(CHART_DIR, { recursive: true });
           const fname = `leave-${wkStart}.png`;
           fs.writeFileSync(path.join(CHART_DIR, fname), png);
-          const BASE = process.env.PUBLIC_URL || 'https://peixun.zealerhan.cn';
-          imageUrl = `${BASE}/leave-charts/${fname}?v=${Date.now()}`;
+          imageUrl = `${PUBLIC_BASE}/leave-charts/${fname}?v=${Date.now()}`;
         }
       } catch (e) {
         console.error('[leave] 生成申报图失败，退回纯文本:', e.message);
