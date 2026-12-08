@@ -19,7 +19,34 @@ const { getSetting, getCurrentCycle, detectQuestionType, TYPE_LABEL, backfillQue
 const { generateMagicToken, formatTrainingLines, sendDingTalkCard, fmtDate, isPushDisabled } = require('../push');
 const { serverError } = require('../errors');
 
-const router = express.Router();
+const router = express.Router();  // LEAVE_AWARE_PUSH_OK
+
+// ── 休假联动（老韩 2026-12-05 定）────────────────────────────────────────
+// 答题通报里，未完成的人如果当天在休假，要标「（休假中）」，不能当主动放弃。
+// 判定口径：休假记录 start_date <= 今天 <= end_date，且状态属于已批准链条。
+// 注意用 normalizeLeaveEnd 之后的新口径：假如 end_date 记成 10 号（老记录），
+// 9 号是早班、10 号正休，那么 10 号当天人还在休假中，仍然算休假。
+function getOnLeaveToday() {
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
+  const rows = db.prepare(`
+    SELECT l.staff_id, l.leave_type, l.start_date, l.end_date
+    FROM leave_records l
+    WHERE l.status IN ('verified','locked','reported','released')
+      AND l.start_date <= ? AND l.end_date >= ?
+  `).all(today, today);
+  const map = new Map();
+  for (const r of rows) map.set(String(r.staff_id), r);
+  return map;
+}
+
+// 把未完成名单渲染成一行：休假中的标（休假中），正常的不加后缀
+function renderPendingNames(rows, leaveMap) {
+  return rows.map(r => {
+    const lv = leaveMap.get(String(r.id));
+    return lv ? `${r.name}（休假中）` : r.name;
+  }).join('、');
+}
+
 const upload = multer({ storage: multer.memoryStorage() });
 const MONITOR_TOKEN = process.env.MONITOR_TOKEN || 'monitor_quiz_5line';
 const PORT = process.env.PORT || 3000;
@@ -336,11 +363,19 @@ router.get('/api/monitor/today/text', (req, res) => {
   }
 
   lines.push('');
-  lines.push(`❌ 未完成（${pendingRows.length}人）`);
-  if (pendingRows.length === 0) {
+  const leaveMap1 = getOnLeaveToday();
+  const onLeave1 = pendingRows.filter(r => leaveMap1.has(String(r.id)));
+  const active1 = pendingRows.filter(r => !leaveMap1.has(String(r.id)));
+  // 未完成人数只算「应该答但没答」的，休假中的不计入，避免把人算成主动放弃
+  lines.push(`❌ 未完成（${active1.length}人）`);
+  if (active1.length === 0 && onLeave1.length === 0) {
     lines.push('• 全员完成！');
   } else {
-    lines.push(pendingRows.map(r => r.name).join('、'));
+    if (active1.length) lines.push(renderPendingNames(active1, leaveMap1));
+    if (onLeave1.length) {
+      lines.push(`🏖 休假中（${onLeave1.length}人，不参与本轮）`);
+      lines.push(renderPendingNames(onLeave1, leaveMap1));
+    }
   }
 
   res.type('text').send(lines.join('\n'));
@@ -526,12 +561,19 @@ router.post('/api/admin/dingtalk/push', adminAuth, async (req, res) => {
 
   // ❌ 未完成：排除已在 ⚠️ 展示的复查授权人员
   const realPendingRows = pendingRows.filter(r => !failedIds.has(r.id));
+  const leaveMap2 = getOnLeaveToday();
+  const onLeave2 = realPendingRows.filter(r => leaveMap2.has(String(r.id)));
+  const active2 = realPendingRows.filter(r => !leaveMap2.has(String(r.id)));
   lines.push('');
-  lines.push(`❌ 未完成（${realPendingRows.length}人）`);
-  if (realPendingRows.length === 0) {
+  lines.push(`❌ 未完成（${active2.length}人）`);
+  if (active2.length === 0 && onLeave2.length === 0) {
     lines.push('• 全员完成！');
   } else {
-    lines.push(realPendingRows.map(r => r.name).join('、'));
+    if (active2.length) lines.push(renderPendingNames(active2, leaveMap2));
+    if (onLeave2.length) {
+      lines.push(`🏖 休假中（${onLeave2.length}人，不参与本轮）`);
+      lines.push(renderPendingNames(onLeave2, leaveMap2));
+    }
   }
 
   const msgText = lines.join('\n');
@@ -880,7 +922,7 @@ router.post('/api/magic-link', workshopEditAuth, (req, res) => {
   if (!staffId) return res.status(400).json({ error: '需要教员身份' });
   const target = req.body?.target || 'workshop';
   const token = generateMagicToken(staffId, target);
-  const base = process.env.PUBLIC_URL || 'https://peixun.zealerhan.cn';
+  const base = process.env.PUBLIC_URL || 'https://whrt.zealerhan.cn:15443';
   res.json({ ok: true, url: `${base}/go?t=${token}` });
 });
 

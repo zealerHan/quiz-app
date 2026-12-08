@@ -26,7 +26,7 @@ const {
 const path = require('path');
 const fs = require('fs');
 const CHART_DIR = path.join(__dirname, '..', '..', 'data', 'leave-charts');
-const PUBLIC_BASE = process.env.PUBLIC_URL || 'https://peixun.zealerhan.cn';
+const PUBLIC_BASE = process.env.PUBLIC_URL || 'https://whrt.zealerhan.cn:15443';
 
 
 
@@ -186,7 +186,7 @@ router.post('/api/leave/nudge', adminAuth, async (req, res) => {
       remainText = `已过截止时间`;
     }
 
-    const BASE_URL = process.env.PUBLIC_URL || 'https://peixun.zealerhan.cn';
+    const BASE_URL = process.env.PUBLIC_URL || 'https://whrt.zealerhan.cn:15443';
     const deadlineText = `${md(win.wednesday)} ${APPLY_DEADLINE_HOUR}:00`;
     const lines = [
       `每周申报窗口「周一至周三下午17:00」`,

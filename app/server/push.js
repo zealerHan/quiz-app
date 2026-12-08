@@ -235,7 +235,7 @@ async function sendDingTalkCard({ title, bodyLines, plan, logTag, operator = 'ad
   const secret  = process.env.DINGTALK_SECRET;
   if (!webhook || !secret) throw new Error('未配置钉钉Webhook');
 
-  const BASE = process.env.PUBLIC_URL || 'https://peixun.zealerhan.cn';
+  const BASE = process.env.PUBLIC_URL || 'https://whrt.zealerhan.cn:15443';
   const instructorId = plan?.group?.instructor_id;
 
   // 为教员生成专属免登链接（48h有效）
