@@ -1,4 +1,6 @@
 node_modules/
+__pycache__/
+*.pyc
 .env
 *.env.bak*
 app/data/
@@ -20,7 +22,8 @@ app/logs/
 # 凭据与密钥类文件
 .env.*
 !*.env.example
-*secret*      # 含 SECRET / secret 字样的文件（Secret键、cf_token.env 等）
+data/
+*secret*
 *_token*
 *.pem
 *.key

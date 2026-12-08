@@ -1,0 +1,56 @@
+services:
+  # ── peixun 培训答题系统（2026-11-08 起为线上生产）──
+  peixun:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: peixun-app:local
+    container_name: peixun
+    restart: unless-stopped
+    ports:
+      - "13000:3000"
+    volumes:
+      # 数据与日志用相对路径，换机器 clone 后放到同目录即可复现
+      # （原为写死 /vol2/docker/peixun/...，迁移/重建时得手改）
+      - ./data:/app/data
+      - ./logs:/app/logs
+    environment:
+      - TZ=Asia/Shanghai
+      - NODE_ENV=production
+    healthcheck:
+      # token 原先在此写死明文 monitor_quiz_5line，该值早已存在于 git 历史，
+      # 不算新增泄漏；但为了以后换 token 不用改 compose，改为从 .env 注入。
+      # ⚠️ .env 必须有 MONITOR_TOKEN，否则健康检查 401 → 容器 unhealthy → quiz-monitor 起不来
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:3000/api/monitor/today?token=${MONITOR_TOKEN}',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - peixun-net
+
+  # ── 答题巡检：8:40 / 15:45 / 22:00 按班次判断后推送 ──
+  # 不用 cron（容器内 pam_loginuid 导致静默失败），用自写调度循环
+  quiz-monitor:
+    build:
+      context: .
+      dockerfile: Dockerfile.monitor
+    image: peixun-monitor:local
+    container_name: quiz-monitor
+    restart: unless-stopped
+    depends_on:
+      peixun:
+        condition: service_healthy
+    volumes:
+      - ./scripts:/scripts
+    environment:
+      - TZ=Asia/Shanghai
+      - BARK_SERVER=api.day.app
+      - BARK_KEY=${BARK_KEY}
+    entrypoint: ["/bin/bash", "/scripts/scheduler.sh"]
+    networks:
+      - peixun-net
+
+networks:
+  peixun-net:
+    driver: bridge

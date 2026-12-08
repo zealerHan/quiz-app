@@ -1,0 +1,9 @@
+node_modules
+app/node_modules
+app/data
+app/.git
+app/logs
+*.tar.gz
+*.gz
+env-secret
+quiz.db
