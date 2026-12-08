@@ -14,7 +14,10 @@ const QRCode = require('qrcode');
 const WebSocket = require('ws');
 const { db, PHOTO_DIR, getTodayShift } = require('../db');
 const { adminAuth, workshopEditAuth, logAdmin, _adminMap } = require('../middleware');
-const { loginRateLimit, recordLoginFail, recordLoginSuccess } = require('../rateLimit');
+const {
+  loginRateLimit, recordLoginFail, recordLoginSuccess,
+  memberLoginRateLimit, recordMemberLoginFail, recordMemberLoginSuccess,
+} = require('../rateLimit');
 const { getSetting, getCurrentCycle, detectQuestionType, TYPE_LABEL, backfillQuestionTypes, getTrainingPlanForDate, getShiftInfo } = require('../helpers');
 const { generateMagicToken, formatTrainingLines, sendDingTalkCard, fmtDate, isPushDisabled } = require('../push');
 const { serverError } = require('../errors');
@@ -65,17 +68,28 @@ const normalizeStaffId = (id) => {
   return Number.isFinite(n) ? n : null;
 };
 
-router.post('/api/login', (req, res) => {
+router.post('/api/login', memberLoginRateLimit, (req, res) => {
   const { staffId, phoneTail } = req.body;
+  // 参数缺失/格式错属于手滑，不计入失败次数（否则组员输错一次工号就被扣配额）
   if (!staffId || !phoneTail) return res.status(400).json({ error: '缺少工号或手机尾号' });
   const inputNum = normalizeStaffId(staffId);
   if (inputNum === null) return res.status(400).json({ error: '工号格式不正确' });
+
   const all = db.prepare('SELECT * FROM staff').all();
   const s = all.find(r => normalizeStaffId(r.id) === inputNum);
-  if (!s) return res.status(404).json({ error: '工号不存在，请联系班组长' });
+  if (!s) {
+    // 工号不存在也算失败：攻击者要靠这个反馈来判断工号猜对了没有
+    recordMemberLoginFail(req);
+    return res.status(404).json({ error: '工号不存在，请联系班组长' });
+  }
   // 尾号也容错：去空格、去非数字
   const tailIn = String(phoneTail).replace(/\s/g, '').replace(/[^0-9]/g, '');
-  if (s.phone_tail && s.phone_tail !== tailIn) return res.status(401).json({ error: '手机尾号不匹配' });
+  if (s.phone_tail && s.phone_tail !== tailIn) {
+    recordMemberLoginFail(req);
+    return res.status(401).json({ error: '手机尾号不匹配' });
+  }
+  // 走到这里说明凭据正确，清掉该工号的失败计数
+  recordMemberLoginSuccess(req);
   // 检查是否有编辑权限：staff.is_instructor=1 或 在training_groups担任教员
   const isInstructor = !!s.is_instructor || !!db.prepare('SELECT 1 FROM training_groups WHERE instructor_id=? LIMIT 1').get(s.id);
 
