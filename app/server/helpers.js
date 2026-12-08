@@ -1,5 +1,4 @@
 const { db } = require('./db');
-const { LEADER_ROTATION } = require('./middleware');
 
 // ─── 轮班自动推算 ────────────────────────────────────────────────────────────
 // 基准：2026-03-22 = 白班（四班倒：白→夜→早→休，4天一循环）
@@ -50,18 +49,22 @@ function getSetting(key) {
   return db.prepare("SELECT value FROM settings WHERE key=?").get(key)?.value;
 }
 // 班组长轮训名单：从 staff 读 is_leader=1，按 rotation_order 排序。
-// 未设 rotation_order 的人按 LEADER_ROTATION 历史顺序兜底（保持稳定）。
+// 2026-12-09：不再用硬编码的 LEADER_ROTATION 数组兜底（那三个人名写死在代码里）。
+// rotation_order 为空的，退回 roster_seq（名册顺序，同样是人工维护且稳定），
+// 再空就按 id —— 三级排序保证结果可复现，不依赖字母序或插入顺序。
 // onlyActive=true 时过滤 on_leave=1（休假中不参与轮训分派）。
 function getLeaderRotation(onlyActive = false) {
-  const rows = db.prepare("SELECT id, real_name, name, rotation_order, COALESCE(on_leave,0) AS on_leave FROM staff WHERE is_leader=1").all();
+  const rows = db.prepare(`
+    SELECT id, real_name, name, rotation_order, COALESCE(roster_seq,999) AS roster_seq,
+           COALESCE(on_leave,0) AS on_leave
+    FROM staff WHERE is_leader=1
+  `).all();
+  const key = (r) => (r.rotation_order == null ? 1e9 : r.rotation_order);
   const sorted = [...rows].sort((a, b) => {
-    const ao = a.rotation_order, bo = b.rotation_order;
-    if (ao != null && bo != null) return ao - bo;
-    if (ao != null) return -1;
-    if (bo != null) return 1;
-    const ia = LEADER_ROTATION.indexOf(a.real_name || a.name);
-    const ib = LEADER_ROTATION.indexOf(b.real_name || b.name);
-    return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+    const ka = key(a), kb = key(b);
+    if (ka !== kb) return ka - kb;
+    if (a.roster_seq !== b.roster_seq) return a.roster_seq - b.roster_seq;
+    return String(a.id).localeCompare(String(b.id));
   });
   return onlyActive ? sorted.filter(l => !l.on_leave) : sorted;
 }

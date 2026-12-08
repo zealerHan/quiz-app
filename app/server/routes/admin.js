@@ -13,7 +13,7 @@ const mammoth = require('mammoth');
 const QRCode = require('qrcode');
 const WebSocket = require('ws');
 const { db, PHOTO_DIR, getTodayShift } = require('../db');
-const { adminAuth, workshopEditAuth, logAdmin, _adminMap } = require('../middleware');
+const { adminAuth, workshopEditAuth, logAdmin, _adminMap, passwordToName } = require('../middleware');
 const {
   loginRateLimit, recordLoginFail, recordLoginSuccess,
   memberLoginRateLimit, recordMemberLoginFail, recordMemberLoginSuccess,
@@ -2466,10 +2466,13 @@ router.get('/api/qrcode', async (req, res) => {
 // 密码又是弱口令，挂公网上几秒钟就能爆破。见 server/rateLimit.js
 router.post('/api/admin/login', loginRateLimit, (req, res) => {
   const pwd = String(req.body?.password || '');
-  const name = _adminMap[pwd];
+  // 2026-12-09：改用 passwordToName，不再直接索引 _adminMap。
+  // 好处是映射表按需重建，.env 加了 ADMIN4_PASSWORD/ADMIN4_NAME 后
+  // 重启容器即可生效，不用改代码。
+  const name = passwordToName(pwd);
   if (name) {
     recordLoginSuccess(req);
-    return res.json({ ok: true });
+    return res.json({ ok: true, name });
   }
   recordLoginFail(req);
   return res.status(401).json({ error: '密码错误' });
