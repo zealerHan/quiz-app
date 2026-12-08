@@ -172,8 +172,10 @@ describe("管理员配置（密码→姓名）", () => {
 });
 
 describe("班组长顺序来自数据库，不来自硬编码数组", { skip: HAS_DB ? false : "本机无 better-sqlite3 原生模块，跳过真库断言" }, () => {
-  test("getLeaderNames 返回的姓名与 staff 表 is_leader=1 一致", () => {
-    const { db } = require("../server/db.js");
+  test("getLeaderNames 返回的姓名与 staff 表 is_leader=1 一致", async () => {
+    // 注意：本测试文件是 ESM（顶层用 import），ESM 里没有 require，
+    // 必须用动态 import。写 require 会直接报 ReferenceError（踩过）。
+    const { db } = await import("../server/db.js");
     const expected = db.prepare(`
       SELECT COALESCE(real_name, name) nm FROM staff
       WHERE COALESCE(is_leader,0)=1
