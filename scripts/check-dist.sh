@@ -20,13 +20,16 @@ set -uo pipefail
 REMOTE="HanYing@192.168.100.20"
 REMOTE_APP="/vol2/docker/peixun/app"
 LOCAL_APP="$HOME/peixun/app"
+FNOS_APP="/vol2/docker/peixun/app"
 
 MODE="remote"
 APP_DIR="$REMOTE_APP"
 case "${1:-}" in
-  --local) MODE="local"; APP_DIR="$LOCAL_APP" ;;
+  --local) MODE="local";  APP_DIR="$LOCAL_APP" ;;
+  # 在飞牛本机跑时用 --here：飞牛的代码不在 $HOME 下，而在 /vol2
+  --here)  MODE="local";  APP_DIR="$FNOS_APP" ;;
   "")      ;;
-  *)       MODE="local"; APP_DIR="$1" ;;
+  *)       MODE="local";  APP_DIR="$1" ;;
 esac
 
 fail=0
