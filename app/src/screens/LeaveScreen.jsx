@@ -10,6 +10,17 @@ import { splitByMonth, buildAttendanceText } from "../leaveCommon.js";
 
 const LEAVE_TYPES = ['年休', '婚假', '陪产假', '育儿假', '病假', '事假'];
 
+// 假别外观：每个假别一个颜色 + 一个简称（简称与日历休假条上的字一致，方便对号）
+const TYPE_META = {
+  年休:   { abbr: '年', c: '#5b9bfa', hint: '按余额扣，最常用' },
+  婚假:   { abbr: '婚', c: '#ee7268', hint: '凭结婚证申请' },
+  陪产假: { abbr: '产', c: '#e878b4', hint: '配偶生育，15 天' },
+  育儿假: { abbr: '育', c: '#ffa726', hint: '3 岁以下子女，每年 10 天' },
+  病假:   { abbr: '病', c: '#a0a0a0', hint: '需提交病假证明' },
+  事假:   { abbr: '事', c: '#8c9aae', hint: '不扣余额，影响出勤' },
+};
+const tm = (t) => TYPE_META[t] || { abbr: (t || '年').charAt(0), c: '#5b9bfa', hint: '' };
+
 const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 
 const TYPE_COLOR = {
@@ -50,6 +61,10 @@ export default function LeaveScreen({ user, onBack, refreshKey }) {
   const [type, setType] = useState('年休');
   const [start, setStart] = useState(null);
   const [end, setEnd] = useState(null);
+  // 选日期方式：'range' = 点两下选起止（默认）；'single' = 一天一天点，点几下就是几天
+  // 2026-12 有人反馈「以为要一天一天选，结果点第二下就变成起止」，两种都给。
+  const [pickMode, setPickMode] = useState('range');
+  const [pickedDays, setPickedDays] = useState([]);   // single 模式下累加的日期
   const [shifts, setShifts] = useState({});
   const [groupLeaves, setGroupLeaves] = useState([]);
   const [win, setWin] = useState(null);
@@ -97,13 +112,46 @@ export default function LeaveScreen({ user, onBack, refreshKey }) {
   }, [sid, refreshKey]);
 
   // 扣减预览
+  // 一天一天选可能不连续（1、2、5 号），此时 start~end 之间会把没选的 3、4 号也算进去，
+  // 所以单日模式分段请求再合并，保证"扣几天"跟点选的格子数一致。
   useEffect(() => {
     if (!start || !end) { setPreview(null); return; }
-    const q = `start=${start}&end=${end}&type=${encodeURIComponent(type)}`;
-    apiJson(`/api/leave/preview?${q}`, { headers: { 'x-staff-id': String(sid) } })
-      .then(d => { if (d?.error) { setMsg(d.error); setPreview(null); } else { setPreview(d); setMsg(''); } })
-      .catch(e => setMsg(String(e)));
-  }, [start, end, type, sid]);
+    const hdr = { headers: { 'x-staff-id': String(sid) } };
+    const one = (a, b) => apiJson(`/api/leave/preview?start=${a}&end=${b}&type=${encodeURIComponent(type)}`, hdr);
+
+    (async () => {
+      try {
+        if (pickMode !== 'single' || pickedDays.length === 0) {
+          const d = await one(start, end);
+          if (d?.error) { setMsg(d.error); setPreview(null); } else { setPreview(d); setMsg(''); }
+          return;
+        }
+        // 把点选的日期切成连续段
+        const segs = [];
+        for (const day of pickedDays) {
+          const last = segs[segs.length - 1];
+          if (!last) { segs.push([day, day]); continue; }
+          const nxt = new Date(last[1] + 'T00:00:00');
+          nxt.setDate(nxt.getDate() + 1);
+          const nxtStr = `${nxt.getFullYear()}-${String(nxt.getMonth() + 1).padStart(2, '0')}-${String(nxt.getDate()).padStart(2, '0')}`;
+          if (day === nxtStr) last[1] = day; else segs.push([day, day]);
+        }
+        const parts = await Promise.all(segs.map(([a, b]) => one(a, b)));
+        const bad = parts.find(p => p?.error);
+        if (bad) { setMsg(bad.error); setPreview(null); return; }
+        const merged = {
+          days: parts.reduce((n, p) => n + (p?.days || 0), 0),
+          enough: parts.every(p => p?.enough),
+          annual_left: parts[0]?.annual_left,
+          detail: parts.flatMap(p => p?.detail || []),
+          endAdjusted: parts.some(p => p?.endAdjusted),
+          originalEnd: parts.find(p => p?.endAdjusted)?.originalEnd,
+          end: parts.find(p => p?.endAdjusted)?.end,
+        };
+        setPreview(merged); setMsg('');
+      } catch (e) { setMsg(String(e)); }
+    })();
+  }, [start, end, type, sid, pickMode, pickedDays]);
 
   const doCancel = async () => {
     if (!cancelReason.trim()) { setToast('请填写撤销原因'); return; }
@@ -132,9 +180,30 @@ export default function LeaveScreen({ user, onBack, refreshKey }) {
   const onPick = (date) => {
     if (disabled(date)) { setMsg('过去的时间不能申报'); return; }
     setMsg('');
+
+    // 单日累加模式：点一天加一天，再点一下取消这一天
+    if (pickMode === 'single') {
+      setPickedDays(prev => {
+        const has = prev.includes(date);
+        const next = has ? prev.filter(d => d !== date) : [...prev, date].sort();
+        if (next.length > 0) { setStart(next[0]); setEnd(next[next.length - 1]); }
+        else { setStart(null); setEnd(null); }
+        return next;
+      });
+      return;
+    }
+
+    // 起止两下模式
+    setPickedDays([]);
     if (!start || (start && end)) { setStart(date); setEnd(null); return; }
     if (date < start) { setStart(date); setEnd(null); return; }
     setEnd(date);
+  };
+
+  // 切换选择方式时清空，避免两种模式的半截状态混在一起
+  const switchMode = (m) => {
+    if (m === pickMode) return;
+    setPickMode(m); setStart(null); setEnd(null); setPickedDays([]); setPreview(null); setMsg('');
   };
 
   // 合并「我的申请」+「休假台账」
@@ -248,7 +317,7 @@ export default function LeaveScreen({ user, onBack, refreshKey }) {
       if (r?.error) setMsg(r.error);
       else {
         setMsg('已提交，等班组长审批');
-        setStart(null); setEnd(null); setPreview(null);
+        setStart(null); setEnd(null); setPickedDays([]); setPreview(null);
         loadMine();
       }
     } catch (e) { setMsg(String(e)); }
@@ -361,6 +430,53 @@ export default function LeaveScreen({ user, onBack, refreshKey }) {
               marginBottom: 10, padding: '0 2px',
             }}>申报假期</div>
 
+            {/* 选日期方式 + 当前一步提示（2026-12 反馈：不熟悉"点两下选起止"） */}
+            <div style={{
+              fontSize: 10, color: 'var(--muted)', letterSpacing: '1.5px',
+              fontWeight: 700, margin: '0 2px 5px',
+            }}>选日期方式</div>
+            <div style={{ display: 'flex', gap: 6, margin: '0 2px 8px' }}>
+              {[
+                { k: 'range', t: '选起止', d: '点开始、再点结束' },
+                { k: 'single', t: '一天一天选', d: '点几天就是几天' },
+              ].map(o => (
+                <button key={o.k} onClick={() => switchMode(o.k)} style={{
+                  flex: 1, padding: '7px 8px', borderRadius: 9, cursor: 'pointer',
+                  fontFamily: 'var(--font)', textAlign: 'left', lineHeight: 1.35,
+                  background: pickMode === o.k ? 'rgba(91,155,250,0.18)' : 'var(--card-deep)',
+                  border: `1px solid ${pickMode === o.k ? 'rgba(91,155,250,0.60)' : 'var(--border)'}`,
+                }}>
+                  <div style={{
+                    fontSize: 11.5, fontWeight: 800,
+                    color: pickMode === o.k ? '#7ec8f0' : 'var(--muted)',
+                  }}>{pickMode === o.k ? '● ' : '○ '}{o.t}</div>
+                  <div style={{ fontSize: 9.5, color: 'var(--muted)', marginTop: 1 }}>{o.d}</div>
+                </button>
+              ))}
+            </div>
+
+            {/* 下一步该干什么：一句话讲清，省得人猜 */}
+            <div style={{
+              margin: '0 2px 9px', padding: '7px 10px', borderRadius: 9,
+              background: end ? 'rgba(92,194,124,0.10)' : 'rgba(91,155,250,0.10)',
+              border: `1px solid ${end ? 'rgba(92,194,124,0.42)' : 'rgba(91,155,250,0.42)'}`,
+              fontSize: 10.5, lineHeight: 1.6, fontWeight: 600,
+              color: end ? '#5cc27c' : '#7ec8f0',
+            }}>
+              <span style={{ color: tm(type).c, fontWeight: 800 }}>{type}</span>
+              <span style={{ color: 'var(--muted)', fontWeight: 500 }}>{tm(type).hint ? ' · ' + tm(type).hint : ''}</span>
+              <div style={{ height: 3 }} />
+              {pickMode === 'single'
+                ? (pickedDays.length === 0
+                    ? '① 点你想休的每一天，点几天就是几天；再点一下取消那天'
+                    : `已选 ${pickedDays.length} 天（${start.slice(5)}${pickedDays.length > 1 ? ' ~ ' + end.slice(5) : ''}）· 继续点可加，点已选的取消`)
+                : (!start
+                    ? '① 先点「开始日期」那一天'
+                    : !end
+                      ? '② 再点「结束日期」那一天 → 中间自动全算上'
+                      : `③ 已选 ${start.slice(5)} ~ ${end.slice(5)}，确认无误后往下拉点「提交申请」`)}
+            </div>
+
             {/* 申报窗口状态条（老韩 2026-11-25 定：周一起、周三 17:00 截止） */}
             {win ? (
               <div style={{
@@ -379,16 +495,42 @@ export default function LeaveScreen({ user, onBack, refreshKey }) {
               </div>
             ) : null}
 
-            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 10, padding: '0 2px' }}>
-              {LEAVE_TYPES.map(t => (
-                <button key={t} onClick={() => setType(t)} style={{
-                  padding: '4px 11px', borderRadius: 8, fontSize: 11, cursor: 'pointer', fontFamily: 'var(--font)',
-                  background: type === t ? 'rgba(91,155,250,0.18)' : 'var(--card-deep)',
-                  border: `1px solid ${type === t ? 'rgba(91,155,250,0.55)' : 'var(--border)'}`,
-                  color: type === t ? '#7ec8f0' : 'var(--muted)',
-                  fontWeight: type === t ? 700 : 400,
-                }}>{t}</button>
-              ))}
+            {/* 假别：2 列卡片，选中整块描边变色；右上角小字是该假别的日历简称 */}
+            <div style={{
+              display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6,
+              marginBottom: 10, padding: '0 2px',
+            }}>
+              {LEAVE_TYPES.map(t => {
+                const m = tm(t);
+                const on = type === t;
+                return (
+                  <button key={t} onClick={() => setType(t)} style={{
+                    display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left',
+                    padding: '7px 9px', borderRadius: 10, cursor: 'pointer', fontFamily: 'var(--font)',
+                    background: on ? `${m.c}22` : 'var(--card-deep)',
+                    border: `1.5px solid ${on ? m.c : 'var(--border)'}`,
+                    boxShadow: on ? `0 0 0 1px ${m.c}55 inset` : 'none',
+                  }}>
+                    <span style={{
+                      width: 22, height: 22, borderRadius: 7, flexShrink: 0,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: 11.5, fontWeight: 800,
+                      background: on ? m.c : `${m.c}2e`,
+                      color: on ? '#fff' : m.c,
+                    }}>{m.abbr}</span>
+                    <span style={{ minWidth: 0 }}>
+                      <span style={{
+                        display: 'block', fontSize: 12, fontWeight: on ? 800 : 600,
+                        color: on ? 'var(--text)' : 'var(--muted)', lineHeight: 1.25,
+                      }}>{t}</span>
+                      <span style={{
+                        display: 'block', fontSize: 9, color: 'var(--muted)',
+                        lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                      }}>{m.hint}</span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
             {weeks.map((row, ri) => {
@@ -402,6 +544,8 @@ export default function LeaveScreen({ user, onBack, refreshKey }) {
                     start={start}
                     end={end}
                     disabledFn={disabled}
+                    pickMode={pickMode}
+                    picked={pickedDays}
                     highlightSel
                   />
                   {/* 全组休假条：看到别人休了哪天，判断自己是否超名额 */}
@@ -475,6 +619,17 @@ export default function LeaveScreen({ user, onBack, refreshKey }) {
                         余额 {preview.annual_left} 天{preview.enough ? '' : '（不够）'}
                       </span>
                     </div>
+                    {preview.endAdjusted && preview.end ? (
+                      <div style={{
+                        marginBottom: 7, padding: '6px 9px', borderRadius: 8,
+                        background: 'rgba(56,132,255,0.10)', border: '1px solid rgba(56,132,255,0.35)',
+                        fontSize: 10, lineHeight: 1.6, color: 'var(--muted)',
+                      }}>
+                        结束日 {Number(String(preview.originalEnd || '').slice(8))} 号是正休，不算假期，
+                        已自动记为 <b style={{ color: 'var(--text)' }}>{Number(String(preview.end).slice(8))} 号</b>
+                        （正休当天回来销假）
+                      </div>
+                    ) : null}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', marginBottom: 8 }}>
                       {(preview.detail || []).map((d, i) => (
                         <span key={i} style={{ fontSize: 10, color: 'var(--muted)' }}>
@@ -540,7 +695,9 @@ export default function LeaveScreen({ user, onBack, refreshKey }) {
               </div>
             ) : (
               <div style={{ marginTop: 8, fontSize: 10.5, color: msg ? '#e8a726' : 'var(--muted)', textAlign: 'center' }}>
-                {msg || '点日历选开始和结束日期'}
+                {msg || (pickMode === 'single'
+                  ? '点日历，一天一天选（点几天就是几天）'
+                  : '点日历：先点开始日期，再点结束日期')}
               </div>
             )}
           </div>

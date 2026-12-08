@@ -215,30 +215,19 @@ export function LeaveTab({
                         标记已报
                       </button>
                     )}
-                    <button onClick={async () => {
-                        try {
-                          const base = (typeof window !== 'undefined' && window.__API_BASE__) || '';
-                          const res = await fetch(`${base}/api/leave/export?year=${weekBatch.week_start.slice(0,4)}`, { headers: hdrs() });
-                          if (!res.ok) throw new Error('导出失败 ' + res.status);
-                          const blob = await res.blob();
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement('a');
-                          a.href = url;
-                          a.download = `乘务四组休假记录_${weekBatch.week_start.slice(0,4)}.xlsx`;
-                          document.body.appendChild(a); a.click();
-                          document.body.removeChild(a); URL.revokeObjectURL(url);
-                        } catch (e) { alert(String(e.message || e)); }
-                      }}
-                      style={{flex:1,padding:'8px 0',borderRadius:8,fontSize:12,fontWeight:700,cursor:'pointer',
-                        background:'rgba(232,167,38,0.16)',border:'1px solid rgba(232,167,38,0.5)',color:'#e8a726'}}>
-                      ⬇ 导出Excel
-                    </button>
+                    {/* 导出Excel 已移到板块最下面（老韩 2026-12-08）*/}
                   </div>
+                  {/* ── 顶班需求：直接嵌在这里，不再单开一块（老韩 2026-12-08）──
+                      本周面板不放这个：本周安排上周已定，只有临时紧急才变。
+                      下周才是要拿去跟车场组要人的那一周。 */}
+                  <ReliefInline hdrs={hdrs} weekStart={weekBatch.week_start} />
+
                   {weekBatch.reported_at && (
                     <div style={{fontSize:10.5,color:'#5cc27c',marginTop:8,textAlign:'center'}}>
                       已于 {weekBatch.reported_at} 报车场组
                     </div>
-                  )}
+                  )}  {/* MERGE_RELIEF_V2 */}
+
                 </>
               )}
             </WeekPanel>
@@ -250,9 +239,7 @@ export function LeaveTab({
             按条标记「这个人这周的顶班我跟车场组对好了」，
             并推送整周逐日顶班需求到四组办事情群。
             三人各自对接的人不会重复要、也不会漏。 */}
-        <ReliefBlock hdrs={hdrs}
-          thisWeekStart={thisWeekBatch?.week_start}
-          nextWeekStart={weekBatch?.week_start} />
+        {/* 顶班对接已并入「下周」面板（老韩 2026-12-08）：一块里看完，不用两处各对一遍 */}
 
         {/* ══ 申报截止通知（老韩 2026-11-25）══
             周三 16:50 cron 自动发预览到办事群，
@@ -342,6 +329,29 @@ export function LeaveTab({
             );
           })}
         </div>
+
+        {/* 导出Excel 放在整个休假板块最下方（老韩 2026-12-08）：在休假审批列表之后 */}
+        <div style={{marginTop:14,paddingTop:12,borderTop:'1px dashed var(--border)'}}>
+          <button onClick={async () => {
+              try {
+                const base = (typeof window !== 'undefined' && window.__API_BASE__) || '';
+                const yr = (weekBatch?.week_start || new Date().toISOString()).slice(0,4);
+                const res = await fetch(`${base}/api/leave/export?year=${yr}`, { headers: hdrs() });
+                if (!res.ok) throw new Error('导出失败 ' + res.status);
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `乘务四组休假记录_${yr}.xlsx`;
+                document.body.appendChild(a); a.click();
+                document.body.removeChild(a); URL.revokeObjectURL(url);
+              } catch (e) { alert(String(e.message || e)); }
+            }}
+            style={{width:'100%',padding:'10px 0',borderRadius:9,fontSize:12.5,fontWeight:700,cursor:'pointer',
+              background:'rgba(232,167,38,0.16)',border:'1px solid rgba(232,167,38,0.5)',color:'#e8a726'}}>
+            ⬇ 导出Excel（全年休假记录）
+          </button>
+        </div>  {/* EXPORT_BOTTOM_V2 */}
 
         {rejectModal && (
           <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.65)',display:'flex',alignItems:'center',justifyContent:'center',padding:20,zIndex:50}}
@@ -536,6 +546,111 @@ export function ReliefBlock({ hdrs, thisWeekStart, nextWeekStart }) {
   );
 }
 
+// 复制给车场组的文案：**只写人数，不写乘务员姓名**（老韩 2026-12-08 定）
+// 理由：车场组只需要知道哪天要补几个人，人是谁跟他们无关，报姓名反而多余。
+function copyReliefText(data, tag) {
+  // 正休的日子也列出来（老韩 2026-12-08）：车场组要看到完整一周，
+  // 知道哪天本来就没人上班，而不是以为漏了一行。需求格留空就行。
+  // 遍历全部 7 天（老韩 2026-12-08）：正休也要列，只写「休息」不写人数
+  const days = data.per_day || [];
+  const need = days.filter(d => !d.is_rest && d.count > 0);
+  if (!need.length) { alert('这周没有顶班需求'); return; }
+
+  const md = (ds) => `${parseInt(ds.slice(5, 7))}月${parseInt(ds.slice(8))}日`;
+  const wd = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+  const lines = [];
+  lines.push(`乘务四组 ${md(data.week_start)}-${md(data.week_end)} 顶班需求`);
+  for (const d of days) {
+    const day = wd[new Date(d.date + 'T00:00:00').getDay()];
+    const shift = d.shift ? d.shift.replace('班', '') : '';
+    // 正休写「休息」不写 0 人；不写待批备注（老韩 2026-12-08）
+    if (d.is_rest) {
+      lines.push(`${day} ${d.date.slice(5).replace('-', '/')}  休息`);
+    } else {
+      lines.push(`${day} ${d.date.slice(5).replace('-', '/')}  ${shift}  ${d.count}人`);
+    }
+  }  // NO_PEND_NOTE_V1
+  const workDays = days.filter(d => !d.is_rest);
+  const total = workDays.reduce((a, d) => a + d.count, 0);
+  lines.push('');
+  lines.push(`合计 ${workDays.length} 天，${total} 人次`);  // REST_SHOW_V1
+  lines.push('麻烦安排顶班人员，确认后回复我。');
+
+  const text = lines.join('\n');
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(
+      () => alert('已复制，可直接粘贴给车场组班组长\n\n' + text),
+      () => prompt('复制失败，请手动复制：', text)
+    );
+  } else {
+    prompt('请手动复制：', text);
+  }
+}
+
+/** 内嵌版顶班需求：只负责下周面板里那一块（复制文案 + 逐条打勾） */
+function ReliefInline({ hdrs, weekStart }) {
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = () => {
+    if (!weekStart) return;
+    apiJson(`/api/leave/week-relief?week=${weekStart}`, { headers: hdrs() })
+      .then(setData).catch(() => setData(null));
+  };
+  useEffect(() => { load(); }, [weekStart]);
+
+  const mark = async (rec) => {
+    setBusy(true);
+    try {
+      await apiJson(`/api/leave/${rec.id}/relief-done`, {
+        method: 'POST', headers: hdrs(),
+        body: JSON.stringify({ note: '', week_start: weekStart }),
+      });
+      load();
+    } catch (e) { alert(String(e.message || e)); }
+    finally { setBusy(false); }
+  };
+
+  if (!data || !data.records?.length) return null;
+
+  const todo = data.records.filter(r => !r.relief_done_by).length;
+  return (
+    <div style={{marginTop:9,paddingTop:9,borderTop:'1px dashed var(--border)'}}>
+      <div style={{display:'flex',alignItems:'center',gap:7,marginBottom:7,flexWrap:'wrap'}}>
+        <span style={{fontSize:11,fontWeight:700,color:'var(--text)'}}>顶班需求</span>
+        {todo > 0
+          ? <span style={{fontSize:9.5,color:'#e8a726',fontWeight:700}}>待对接 {todo}</span>
+          : <span style={{fontSize:9.5,color:'#5cc27c',fontWeight:700}}>✓ 全部对完</span>}
+        {/* 复制按钮已删（老韩 2026-12-08）：上方「发车场组」内容一样，重复 */}
+      </div>
+
+      {/* 逐条打勾：每条休假记录一个「已对接」 */}
+      {data.records.map(r => {
+        const done = !!r.relief_done_by;
+        return (
+          <div key={r.id} style={{display:'flex',alignItems:'center',gap:7,padding:'4px 0',fontSize:10.5,flexWrap:'wrap'}}>
+            <span style={{fontWeight:700,color:'var(--text)',minWidth:46}}>{r.real_name}</span>
+            <span style={{color:'var(--muted)',fontSize:10}}>{r.start.slice(5)} ~ {r.end.slice(5)}</span>
+            {r.status === 'submitted' && <span style={{fontSize:9,color:'#e8a726'}}>待批</span>}
+            <span style={{marginLeft:'auto'}}>
+              {done ? (
+                <span style={{fontSize:10,color:'#5cc27c'}}>✓ {r.relief_done_by} {r.relief_done_at?.slice(11,16)}</span>
+              ) : (
+                <button disabled={busy} onClick={() => mark(r)} style={{
+                  padding:'3px 9px',borderRadius:6,fontSize:10,cursor:'pointer',fontWeight:700,
+                  background:'rgba(92,194,124,0.16)',border:'1px solid rgba(92,194,124,0.5)',color:'#5cc27c'}}>
+                  ✓ 已对接
+                </button>
+              )}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** 一周的顶班对接内容：逐日需求 + 逐条记录 + 对接按钮 */
 function ReliefWeek({ data, tag, tone, tagNote, busy, mark, shiftColor }) {
   const pending = data?.records?.filter(r => !r.relief_done_by).length || 0;
@@ -560,6 +675,13 @@ function ReliefWeek({ data, tag, tone, tagNote, busy, mark, shiftColor }) {
           </>
         ) : <span style={{fontSize:10.5,color:'var(--muted)'}}>加载中…</span>}
         {tagNote && <span style={{fontSize:9.5,color:'var(--muted)',opacity:0.75,marginLeft:'auto'}}>{tagNote}</span>}
+        {data?.per_day?.some(d => !d.is_rest && d.count > 0) && (
+          <button onClick={() => copyReliefText(data, tag)} title="复制给车场组班组长"
+            style={{fontSize:10,padding:'3px 9px',borderRadius:5,cursor:'pointer',fontWeight:700,
+              background:'rgba(91,155,250,0.16)',border:'1px solid rgba(91,155,250,0.5)',color:'#7ec8f0'}}>
+            📋 复制给车场组
+          </button>
+        )}  {/* COPY_RELIEF_V1 */}
       </div>
 
       {data && !data.records?.length && (
@@ -581,7 +703,7 @@ function ReliefWeek({ data, tag, tone, tagNote, busy, mark, shiftColor }) {
                   background: d.is_rest ? 'var(--card-deep)' : d.count>=2 ? 'rgba(232,114,60,0.22)' : d.count===0 ? 'var(--card-deep)' : 'rgba(91,155,250,0.18)',
                   border: `1px solid ${d.is_rest ? 'var(--border)' : d.count>=2 ? 'rgba(232,114,60,0.6)' : d.count===0 ? 'var(--border)' : 'rgba(91,155,250,0.45)'}`,
                   color: d.is_rest ? 'var(--muted)' : d.count>=2 ? '#e8723c' : d.count===0 ? 'var(--muted)' : '#7ec8f0',
-                }}>{d.is_rest ? '—' : d.count}</div>
+                }}>{d.is_rest ? '' : d.count}</div>
                 <div style={{fontSize:8.5,marginTop:2,color: shiftColor[d.shift] || 'var(--muted)'}}>
                   {d.date.slice(8)}{d.shift ? ' ' + d.shift.replace('班','') : ''}
                 </div>

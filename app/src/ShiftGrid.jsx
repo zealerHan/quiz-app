@@ -56,15 +56,20 @@ export function buildWeeks(nWeeks = 2) {
  */
 export function ShiftGrid({
   days, showWeekday = false, onPick, start, end,
-  disabledFn, highlightSel = false,
+  disabledFn, highlightSel = false, pickMode = null, picked = null,
 }) {
   const today = fmt(new Date());
 
   const inRange = (date) => {
     if (!start) return false;
+    // 一天一天选：只点亮真正点过的那几天，不把中间连起来
+    if (pickMode === 'single') return Array.isArray(picked) && picked.includes(date);
     if (!end) return date === start;
     return date >= start && date <= end;
   };
+  // 起止两端的独立标记（单日选择时也要能看见）
+  const isStartMark = (date) => !!start && date === start;
+  const isEndMark = (date) => !!end && date === end;
 
   return (
     <>
@@ -134,12 +139,15 @@ export function ShiftGrid({
               <div style={{
                 fontSize: 9.5, fontWeight: 800, color: shiftColor, lineHeight: 1,
               }}>{st.label}</div>
-              {/* 选中范围的起止端点：实心小点 */}
-              {isEdge ? (
+              {/* 端点标记：只有起止两下模式才需要「起/止」，
+                  一天一天选时每个点过的格子本身就等于选中，加字反而挤 */}
+              {highlightSel && pickMode !== 'single' && (isStartMark(d.date) || isEndMark(d.date)) ? (
                 <span style={{
-                  position: 'absolute', top: 2, right: 3,
-                  width: 5, height: 5, borderRadius: '50%', background: '#ff7a52',
-                }} />
+                  position: 'absolute', top: 1, right: 2,
+                  fontSize: 7.5, fontWeight: 800, lineHeight: 1,
+                  padding: '1px 2px', borderRadius: 3,
+                  color: '#fff', background: isEndMark(d.date) ? '#ff7a52' : 'rgba(255,122,82,0.55)',
+                }}>{isEndMark(d.date) ? '止' : '起'}</span>
               ) : null}
             </div>
           );
