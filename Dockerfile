@@ -22,11 +22,21 @@ WORKDIR /build
 
 COPY app/package.json app/package-lock.json ./
 
-# 只装构建前端需要的开发依赖。
-# 不装 better-sqlite3 / sharp：它们要编译原生模块，builder 阶段用不上，
-# 装了会拖慢构建还得装 python3/make/g++。
+# 只装构建前端真正需要的包：react + react-dom + vite + plugin-react。
+# 前端源码只 import 了 react / react-dom/client（已核对 src/），
+# 后端那些原生模块（better-sqlite3 / sharp / exceljs）一个都用不上。
+#
+# ⚠️ 必须加 --ignore-scripts：package.json 的 dependencies 里含
+#    better-sqlite3 和 sharp，npm install 会顺带装上它们并触发
+#    node-gyp 编译（prebuild-install 超时后回退源码编译，而 slim 镜像
+#    没有 python3/make/g++）→ 构建失败。2026-12-09 第一次改多阶段时
+#    就踩了这个坑。--ignore-scripts 让它们只下载不编译，够用。
+#
+# ⚠️ 不能只写 `npm install vite @vitejs/plugin-react` 而不带 --ignore-scripts：
+#    那样仍然会把 dependencies 全装一遍并编译。
 RUN npm config set registry https://registry.npmmirror.com \
-    && npm install --no-audit --no-fund vite@^5.1.4 @vitejs/plugin-react@^4.2.1
+    && npm install --no-audit --no-fund --ignore-scripts \
+       react@^18.2.0 react-dom@^18.2.0 vite@^5.1.4 @vitejs/plugin-react@^4.2.1
 
 COPY app/index.html app/vite.config.js ./
 COPY app/src ./src
