@@ -27,7 +27,23 @@ setInterval(ensureCurrentCycle, 60 * 60 * 1000);
 
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
-app.use(express.static(path.join(__dirname, '..', 'dist')));
+// ── 静态资源 ──
+// index.html 必须 no-cache（老韩 2026-12-08）：
+// 钉钉内置浏览器会缓存旧 index.html，它引用的 chunk 已随 rebuild 改名 → 404 → 白屏
+// 「Importing a module script failed」。assets/*.js 带 hash，可以长缓存。
+const DIST = path.join(__dirname, '..', 'dist');
+app.use(express.static(DIST, {
+  setHeaders(res, filePath) {
+    if (filePath.endsWith('index.html')) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    } else if (/\/assets\//.test(filePath) && /\.(js|css|woff2?|png|jpg|svg)$/.test(filePath)) {
+      // 文件名带 content hash，改了名字就会变，可放心长缓存
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    }
+  },
+}));  // NO_CACHE_HTML_V1
 app.use('/training-photos', express.static(path.join(__dirname, '..', 'data', 'training-photos')));
 // 留言墙图片（压缩后落盘，public 只读）
 app.use('/wall-images', express.static(path.join(__dirname, '..', 'data', 'wall-images')));

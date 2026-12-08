@@ -9,11 +9,11 @@ const express = require('express');
 const router = express.Router();
 const { db } = require('../db');
 const { serverError } = require('../errors');
-const { adminAuth } = require('../middleware');
+const { adminAuth, logAdmin } = require('../middleware');  // APPROVE_AUDIT_OK
 const { sendGroupPush, sendToChannel } = require('../push');
 const {
   YEAR, cstToday, cstNow, addDaysStr, mondayOf, isoWeekKey, reqStaffId, buildQuota, writeAdminLog,
-  APPLY_DEADLINE_HOUR, getApplyWindow, notifyLeaveOps, AT_TEXT, AT_OPTS, calcLeaveDays,
+  APPLY_DEADLINE_HOUR, getApplyWindow, notifyLeaveOps, AT_TEXT, AT_OPTS, calcLeaveDays, normalizeLeaveEnd,
 } = require('./common');
 
 
@@ -209,7 +209,10 @@ router.get('/api/leave/preview', (req, res) => {
     if (!start || !end) return res.status(400).json({ error: '缺起止日期' });
     if (start > end) return res.status(400).json({ error: '结束日期不能早于开始' });
 
-    const calc = calcLeaveDays(start, end, type || '年休');
+    // 「正休不算假期」（老韩 2026-12-05 定）：结束日若落在正休上，退回最后一个上班日
+    const norm = normalizeLeaveEnd(start, end);
+    const effEnd = norm.end;
+    const calc = calcLeaveDays(start, effEnd, type || '年休');
 
     // 顺带告诉前端：本人当前余额够不够
     const q = db.prepare('SELECT annual_total FROM leave_quota WHERE staff_id=? AND year=?')
@@ -227,6 +230,9 @@ router.get('/api/leave/preview', (req, res) => {
       days: calc.days,
       detail: calc.detail,
       warning: calc.warning || null,
+      end: effEnd,
+      endAdjusted: norm.stripped > 0,
+      originalEnd: end,
       annual_total: total,
       annual_used: used.s,
       annual_left: left,
@@ -252,7 +258,11 @@ router.post('/api/leave/apply', (req, res) => {
     }
 
     const lt = type || '年休';
-    const calc = calcLeaveDays(start, end, lt);
+    // 「正休不算假期」（老韩 2026-12-05 定）：结束日落在正休上 → 退回最后一个上班日再入库，
+    // 保证库里的 end_date、考勤文本、销假提醒三处口径一致。
+    const norm = normalizeLeaveEnd(start, end);
+    const endEff = norm.end;
+    const calc = calcLeaveDays(start, endEff, lt);
     if (calc.days === 0 && lt === '年休') {
       return res.status(400).json({ error: '这段日期全是正休，不用扣年休；换一段吧' });
     }
@@ -531,7 +541,24 @@ router.post('/api/leave/:id/review', adminAuth, (req, res) => {
 
     if (action === 'approve') {
       if (rec.status !== 'submitted') return res.status(400).json({ error: '该记录不是待审状态' });
-      db.prepare(`UPDATE leave_records SET status='locked', updated_at=datetime('now','localtime') WHERE id=?`).run(id);
+      // 记下审批人（老韩 2026-12-05 定）：销假提醒要 @ 批假的那位，出纠纷也要能追
+      db.prepare(`UPDATE leave_records
+        SET status='locked', approved_by=?, approved_at=datetime('now','localtime'),
+            updated_at=datetime('now','localtime')
+        WHERE id=?`).run(req.adminName || '管理员', id);
+      {
+        const st = db.prepare('SELECT s.name, l.leave_type, l.start_date, l.end_date, l.days FROM leave_records l JOIN staff s ON s.id=l.staff_id WHERE l.id=?').get(id);
+        logAdmin('批准休假', st
+          ? `${st.name} ${st.leave_type} ${st.start_date}~${st.end_date} ${st.days}天（id${id}）`
+          : `记录id${id}`, req.adminName || '管理员');
+      }
+
+      // 批完提醒审批人：核对车场组顶班 + OA 假单（老韩 2026-12-05 定）
+      // 为什么反过来提醒审批人：批准动作是管理员点的，但后续「车场组谁顶这个班」「OA 假单
+      // 有没有提交」是他自己要去落实的，系统不提醒就会漏。发办事群（crewOps）不发大群。
+      notifyApproverCheck(id, rec, req.adminName).catch(e =>
+        console.error('[leave] 审批核对提醒失败:', e.message));
+
       return res.json({ ok: true, status: 'locked' });
     }
 
@@ -539,6 +566,12 @@ router.post('/api/leave/:id/review', adminAuth, (req, res) => {
       if (rec.status !== 'submitted') return res.status(400).json({ error: '该记录不是待审状态' });
       db.prepare(`UPDATE leave_records SET status='rejected', reject_reason=?, updated_at=datetime('now','localtime') WHERE id=?`)
         .run(String(reason || '未说明'), id);
+      {
+        const st = db.prepare('SELECT s.name, l.leave_type, l.start_date, l.end_date FROM leave_records l JOIN staff s ON s.id=l.staff_id WHERE l.id=?').get(id);
+        logAdmin('驳回休假', st
+          ? `${st.name} ${st.leave_type} ${st.start_date}~${st.end_date}（id${id}）原因：${reason || '未说明'}`
+          : `记录id${id} 原因：${reason || '未说明'}`, req.adminName || '管理员');
+      }
       return res.json({ ok: true, status: 'rejected' });
     }
 
@@ -623,5 +656,42 @@ function descConflict(c) {
 // calcLeaveDays 已统一在 common.js 实现（buildAttendanceLine 也要用它）。
 // 以前这里单独一份、且 common.js 拿不到 → 周报批接口 ReferenceError。
 // 折算算法本体在 server/leaveDays.js（纯函数，有单测 npm test）。
+
+
+// ── 批准后提醒（老韩 2026-12-05 定稿格式，别再改冗长版）────────────
+// 【休假已批准】                ← 标题行不 @ 人（@ 放正文两行，避免重复）
+// 盛成：12月7日-12月9日病假，共 2.5 天
+//
+// @艾凌风  请核对车场组顶班人员是否已落实
+// @盛成    请把 OA 假单批准人核对。
+async function notifyApproverCheck(recordId, rec, approverName) {
+  const { sendToChannel } = require('../push');
+  const { db } = require('../db');
+  const me = db.prepare('SELECT name, real_name, phone FROM staff WHERE real_name=? OR name=? LIMIT 1')
+    .get(approverName, approverName);
+  const who = approverName || '审批人';
+  const whoPhone = me?.phone || '';
+
+  const staff = db.prepare('SELECT name, real_name, phone FROM staff WHERE id=?').get(String(rec.staff_id));
+  const person = staff?.real_name || staff?.name || '组员';
+  const personPhone = staff?.phone || '';
+  const md = (ds) => `${parseInt(ds.slice(5, 7))}月${parseInt(ds.slice(8))}日`;
+
+  const atPhones = [whoPhone, personPhone].filter(p => p && /^1\d{10}$/.test(p));
+
+  const lines = [];
+  lines.push('【休假已批准】');
+  lines.push(`${person}：${md(rec.start_date)}-${md(rec.end_date)}${rec.leave_type}，共 ${rec.days} 天`);
+  lines.push('');
+  lines.push(`@${whoPhone}  请核对车场组顶班人员是否已落实`);
+  lines.push(`@${personPhone}  请把 OA 假单批准人核对。`);
+  if (!whoPhone || !personPhone) lines.push('（有一方钉钉号码未登记，请班组长手动 @）');
+
+  await sendToChannel('crewMain', lines.join('\n'), {
+    title: '休假审批核对',
+    at: atPhones.length ? { atMobiles: atPhones } : undefined,
+  });  // APPROVE_MSG_V2
+  console.log('[leave] 已提醒审批人与当事人:', who, '/', person);
+}
 
 module.exports = router;

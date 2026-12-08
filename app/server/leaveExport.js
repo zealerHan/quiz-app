@@ -132,6 +132,59 @@ async function buildLeaveWorkbook(rows) {
   ws.autoFilter = { from: 'A1', to: 'L1' };
 
   // ── Sheet2：按人汇总 ──
+  // ── 按假别拆 sheet（老韩 2026-12-08 定）──
+  // Sheet1 全量总表；Sheet2 年休；Sheet3 福利假（兜底收其余假别）；Sheet4 病事假。
+  // 病事假单独一页，因为影响考勤和晋升晋级。
+  const SHEET_GROUPS = [
+    { name: '年休',   match: (t) => (t || '').includes('年休') },
+    { name: '病事假', match: (t) => /病假|事假/.test(t || '') },
+  ];
+  const HEADERS2 = ['序号', '工号', '姓名', '假别', '开始日期', '结束日期', '天数', '状态', '备注'];
+  const round1 = (n) => Math.round((n || 0) * 10) / 10;
+
+  const buildSheet = (title, list) => {
+    const w2 = wb.addWorksheet(title, { views: [{ state: 'frozen', ySplit: 1 }] });
+    const widths = [6, 11, 10, 12, 13, 13, 8, 10, 24];
+    w2.columns = HEADERS2.map((h, i) => ({ header: h, width: widths[i] || 12 }));
+    const h2 = w2.getRow(1);
+    h2.font = { bold: true, size: 11 };
+    h2.alignment = { vertical: 'middle', horizontal: 'center' };
+    h2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8EEF7' } };
+    h2.height = 22;
+    list.forEach((r, i) => {
+      w2.addRow([
+        i + 1,
+        r.staff_id || '',
+        r.real_name || r.name || '',
+        r.leave_type || '',
+        r.start_date,
+        r.end_date,
+        r.days || 0,
+        r.status === 'locked' || r.status === 'reported' || r.status === 'released' || r.status === 'verified' ? '已批' : (r.status || ''),
+        r.remark || '',
+      ]);
+    });
+    if (list.length) {
+      // 合计行：A空 B空 C「共N条」 D空 E空 F空 G合计天数（原来条数塞进 D 列，天数挤到 D 后面，错位了）
+      const totalDays = round1(list.reduce((a, r) => a + (r.days || 0), 0));
+      const last = w2.rowCount + 1;
+      const row = w2.addRow(['', '', `共 ${list.length} 条`, '', '', '', totalDays, '', '']);
+      row.font = { bold: true };
+      row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F6FB' } };
+    }  // TOTAL_ROW_FIX_V1
+    return list.length;
+  };
+
+  // 排除撤销/驳回/draft
+  const valid = rows.filter(r => !['cancelled', 'rejected', 'draft'].includes(r.status));
+  const stats = {};
+  for (const g of SHEET_GROUPS) {
+    stats[g.name] = buildSheet(g.name, valid.filter(r => g.match(r.leave_type)));
+  }
+  const welfareList = valid.filter(r => !SHEET_GROUPS.some(g => g.match(r.leave_type)));
+  stats['福利假'] = buildSheet('福利假', welfareList);
+  console.log('[export] 分组条数:', JSON.stringify(stats), '总计:', valid.length);  // SHEET_SPLIT_V3
+
   const ws2 = wb.addWorksheet('按人汇总');
   ws2.columns = [
     { header: '工号',   key: 'staff_id',  width: 11 },

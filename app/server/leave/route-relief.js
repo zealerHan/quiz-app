@@ -15,8 +15,8 @@ const { sendGroupPush, sendToChannel } = require('../push');
 const { calcDeductFromShifts } = require('../leaveDays');
 const {
   YEAR, cstToday, cstNow, isoWeekKey, addDaysStr, mondayOf, reqStaffId, buildQuota, writeAdminLog,
-  DEFAULT_QUOTA, buildAttendanceLine,
-} = require('./common');
+  DEFAULT_QUOTA, buildAttendanceLine, QUOTA_ALERT,
+} = require('./common');  // QUOTA_ALERT_SRC_OK
 
 
 // ══════════════════════════════════════════════════════════════
@@ -268,7 +268,7 @@ router.get('/api/leave/week-relief', adminAuth, (req, res) => {
       LEFT JOIN staff s ON s.id = l.staff_id
       LEFT JOIN leave_relief_weeks w ON w.record_id = l.id AND w.week_start = ?
       WHERE l.start_date <= ? AND l.end_date >= ?
-        AND l.status IN ('locked','reported','released','verified')
+        AND l.status NOT IN ('cancelled','rejected','draft')
       ORDER BY l.start_date, s.real_name
     `).all(weekStart, weekEnd, weekStart);
 
@@ -281,12 +281,18 @@ router.get('/api/leave/week-relief', adminAuth, (req, res) => {
       // 原来只按休假记录算，休息日也会算出「1人」，跟周三的「—」不一致。
       const isRest = shift === '休息';
       const whoToday = isRest ? [] : rows.filter(r => r.start_date <= ds && r.end_date >= ds);
+      // 需求要跟着申报走，不是跟着批准走（老韩 2026-12-08）：
+      // 乘务员一申报，班组长就要能看出这天要几个人顶班，好去找车场组要人。
+      const pendingToday = whoToday.filter(r => r.status === 'submitted');
       perDay.push({
         date: ds, label: `周${dayNames[i]}`, count: whoToday.length,
-        names: whoToday.map(r => r.real_name || r.name),
+        names: whoToday.map(r => (r.status === 'submitted' ? `${r.real_name || r.name}(待批)` : (r.real_name || r.name))),
         shift,
         is_rest: isRest,
-      });
+        pending_count: pendingToday.length,
+        pending_names: pendingToday.map(r => r.real_name || r.name),
+        over_alert: whoToday.length >= QUOTA_ALERT,
+      });  // RELIEF_INCLUDE_SUBMITTED
     }
     const peak = Math.max(...perDay.map(d => d.count), 0);
 
@@ -302,7 +308,11 @@ router.get('/api/leave/week-relief', adminAuth, (req, res) => {
         const legacyWeek = r.relief_done_at
           ? mondayOf(String(r.relief_done_at).slice(0, 10))
           : null;
-        const legacyValid = !!r.relief_done_by && legacyWeek === weekStart;
+        // 老字段兜底：必须同时满足「勾选日落在这一周」+「这条休假在这周里确实有天数」
+        // 否则跨周记录会把上一周的勾带过来，看着像已经对接过（2026-12-08 修的 bug）
+        const legacyValid = !!r.relief_done_by
+          && legacyWeek === weekStart
+          && r.start_date <= weekEnd && r.end_date >= weekStart;  // LEGACY_WEEK_FIX_V1
         const by = r.w_done_by || (legacyValid ? r.relief_done_by : null);
         const at = r.w_done_at || (legacyValid ? r.relief_done_at : null);
         const crossWeek = r.start_date < weekStart;
@@ -358,15 +368,17 @@ router.get('/api/leave/week-batch', adminAuth, (req, res) => {
     const weekEnd = addDaysStr(weekStart, 6);
     const weekKey = isoWeekKey(new Date(weekStart + 'T00:00:00'));
 
-    // 本周已批准的休假（排除待审/驳回/撤销）
+    // 顶班需求口径（老韩 2026-12-08）：**待审批的也算**
+    // 乘务员一申报，班组长就要拿着人数去找车场组要人，不能等批完才显示。
+    // 与 week-relief 保持同一口径，别再写死 locked。
     const rows = db.prepare(`
       SELECT l.id, l.staff_id, s.real_name, s.name, l.leave_type,
              l.start_date, l.end_date, l.days, l.status
       FROM leave_records l LEFT JOIN staff s ON s.id = l.staff_id
       WHERE l.start_date <= ? AND l.end_date >= ?
-        AND l.status IN ('locked','reported','released','verified')
+        AND l.status NOT IN ('cancelled','rejected','draft')
       ORDER BY l.start_date, s.real_name
-    `).all(weekEnd, weekStart);
+    `).all(weekEnd, weekStart);  // WEEKBATCH_INCLUDE_SUBMITTED
 
     // 按人汇总（同一人可能有多条）
     const byStaff = new Map();
@@ -384,8 +396,15 @@ router.get('/api/leave/week-batch', adminAuth, (req, res) => {
       // 裁到本周范围内（跨周的只算本周那几天）
       const s = r.start_date > weekStart ? r.start_date : weekStart;
       const e = r.end_date < weekEnd ? r.end_date : weekEnd;
-      o.items.push({ id: r.id, leave_type: r.leave_type, start: s, end: e, days: r.days, full_start: r.start_date, full_end: r.end_date });
-      o.total_days = Math.round((o.total_days + (r.days || 0)) * 10) / 10;
+      // 天数必须按**裁后**的 s~e 重算（老韩 2026-12-08 发现）：
+      // 原来照抄 r.days 是整条记录的天数，跨周时同一段会被本周、下周各算一次。
+      const segRows = db.prepare(
+        'SELECT date, shift FROM shift_calendar WHERE date >= ? AND date <= ? ORDER BY date'
+      ).all(s, e);
+      const segDays = segRows.length ? calcDeductFromShifts(segRows).days : (r.days || 0);
+      o.items.push({ id: r.id, leave_type: r.leave_type, start: s, end: e, days: segDays,
+        full_start: r.start_date, full_end: r.end_date, full_days: r.days });
+      o.total_days = Math.round((o.total_days + segDays) * 10) / 10;  // TRIM_DAYS_V1
     }
 
     // 按天统计每天休几人 + 那天是周几
@@ -414,31 +433,33 @@ router.get('/api/leave/week-batch', adminAuth, (req, res) => {
 
     // 生成纯文本（一键复制发车场组）
     const people = [...byStaff.values()].sort((a, b) => a.real_name.localeCompare(b.real_name, 'zh'));
+    // 发车场组的文案 = 顶班需求模板（老韩 2026-12-08 合并，两个按钮不再重复）
+    // 规矩：只写人数、不写姓名；正休照常列出写「休息」；不写待批备注。
+    const mdDay = (ds) => `${parseInt(ds.slice(5, 7))}月${parseInt(ds.slice(8))}日`;
     const lines = [];
-    lines.push(`乘务四组 ${weekStart} ~ ${weekEnd} 周休假报批`);
-    lines.push('');
+    lines.push(`乘务四组 ${mdDay(weekStart)}-${mdDay(weekEnd)} 顶班需求`);
     if (people.length === 0) {
-      lines.push('本组本周无休假安排。');
-    } else {
-      lines.push(`合计 ${people.length} 人休假：`);
-      people.forEach((p, i) => {
-        const seg = p.items.map(it => {
-          const tag = it.leave_type ? `（${it.leave_type}）` : '';
-          return `${it.start.slice(5)}~${it.end.slice(5)}${tag}`;
-        }).join('、');
-        lines.push(`${i + 1}. ${p.real_name}  ${seg}  共${p.total_days}天`);
-      });
-      lines.push('');
-      lines.push('每日休假人数：');
+      // 没人休假也要给完整一周，车场组才知道不是漏发
       perDay.forEach(d => {
-        if (d.count > 0) {
-          lines.push(`${d.label} ${d.date.slice(5)}  ${d.count}人${d.count > quota ? ' ⚠超名额' : ''}（${d.names.join('、')}）`);
+        if (d.shift === '休息') lines.push(`${d.label} ${d.date.slice(5).replace('-', '/')}  休息`);
+        else lines.push(`${d.label} ${d.date.slice(5).replace('-', '/')}  ${(d.shift || '').replace('班', '')}  0人`);
+      });
+    } else {
+      perDay.forEach(d => {
+        const shift = (d.shift || '').replace('班', '');
+        if (d.shift === '休息') {
+          lines.push(`${d.label} ${d.date.slice(5).replace('-', '/')}  休息`);
+        } else {
+          lines.push(`${d.label} ${d.date.slice(5).replace('-', '/')}  ${shift}  ${d.count}人`);
         }
       });
+      const workDays = perDay.filter(d => d.shift !== '休息');
+      const totalPeople = workDays.reduce((a, d) => a + d.count, 0);
+      lines.push('');
+      lines.push(`合计 ${workDays.length} 天，${totalPeople} 人次`);
     }
-    lines.push('');
-    lines.push(`报批时间：${today}`);
-    const text = lines.join('\n');
+    lines.push('麻烦安排顶班人员，确认后回复我。');
+    const text = lines.join('\n');  // UNIFIED_REPORT_TEXT_V1
 
     // ── 考勤员格式（逐条，一人一行）──
     // 用 leave_records 原始起止（不裁到本周），因为考勤要完整休假区间。

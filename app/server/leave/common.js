@@ -474,10 +474,10 @@ async function notifyLeaveOps(kind, info = {}) {
     return;
   }
 
-  await sendToChannel('crewOps', text, { title: '休假申报', at: AT_OPTS });
+  await sendToChannel('crewMain', text, { title: '休假申报', at: AT_OPTS });
   // 记一条成功日志：之前只有失败才打日志，导致「提交了但群里没收到」
   // 这种静默失败无从排查（推送结果被 catch 吞掉看不到）。
-  console.log(`[leave] 已推送「四组办事情群」${kind}: ${info.who || ''} ${info.start || ''}`);
+  console.log(`[leave] 已推送「四组大群」${kind}: ${info.who || ''} ${info.start || ''}`);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -493,7 +493,10 @@ async function notifyLeaveOps(kind, info = {}) {
 //     4. 待审批 且 当日名额超了 → 虚线
 //   DAILY_QUOTA 与周报批默认名额一致（1 人）。
 // ══════════════════════════════════════════════════════════════
-const DAILY_QUOTA = 1;
+// 老韩 2026-12-08：休假宽裕，名额 1 → 3；达到 4 人就要提醒找车场组要人。
+// DAILY_QUOTA = 正常可休上限（超过会标「待批」）；QUOTA_ALERT = 该报警的线。
+const DAILY_QUOTA = 3;
+const QUOTA_ALERT = 4;   // QUOTA_V2
 
 function computeLeavePending(records, todayStr) {
   const today = todayStr || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
@@ -512,14 +515,10 @@ function computeLeavePending(records, todayStr) {
     // 整段都在「本周或下周」之外 → 要等下周再跟车场组确认
     if (r.end_date > nearWeekEnd) return { ...r, pending: true };
 
-    // 名额：这段里有没有哪天超过 DAILY_QUOTA
-    let cur = r.start_date;
-    let guard = 0;
-    while (cur <= r.end_date && guard++ < 400) {
-      if (loadOn.get(cur, cur).n > DAILY_QUOTA) return { ...r, pending: true };
-      cur = addDaysStr(cur, 1);
-    }
-    return { ...r, pending: false };
+    // 不拦截（老韩 2026-12-08）：名额超了也照样能申报，批不批由班组长定。
+    // pending 现在只表示「整段还远，要等下周再跟车场组确认」，不再代表超额。
+    // 超额只做提示：超过 QUOTA_ALERT 人时，管理员页标红提醒去找车场组要人。
+    return { ...r, pending: false };  // NO_GATE_V1
   });
 }
 
@@ -558,6 +557,26 @@ const DEFAULT_QUOTA = 1;
 // ⚠️ 必须定义在 common.js 里：buildAttendanceLine 要用它，而 route-apply.js 也 require 本文件，
 // 若反过来从 route-apply 取会形成循环依赖（2026-11-30 实际踩过：周报批接口报
 // "calcLeaveDays is not defined" → 500 → 前端把错误对象当数据渲染 → React error #31）。
+// ── 「休假结束日」规范化（老韩 2026-12-05 定）─────────────────────
+// 正休不算假期：报请假的时候，结束日应该是最后一个上班日，正休是回来销假的日子。
+//   例：韩思成 12-03(白) 12-04(夜) 12-05(早) … 12-09(早) 12-10(休息)
+//       正确记法 → 12-03~12-09，白夜早… 共 7 天，实际 5 天；12-10 是正休、销假日
+// 申报时如果组员把正休也选进去了（选到 12-10），系统自动退回 12-09。
+// 只影响新申报/预览，历史记录不动（历史按当时口径已报给考勤员，不能改）。
+function normalizeLeaveEnd(startDate, endDate) {
+  const shiftOf = (ds) => {
+    const r = db.prepare('SELECT shift FROM shift_calendar WHERE date=?').get(ds);
+    return r ? r.shift : '';
+  };
+  let e = endDate, guard = 0, stripped = 0;
+  // 结束日落在正休上 → 逐日往前退，直到退到上班日（最多 5 天，防跑飞）
+  while (shiftOf(e) === '休息' && e > startDate && guard++ < 5) {
+    e = addDaysStr(e, -1);
+    stripped++;
+  }
+  return { end: e, stripped };
+}
+
 function calcLeaveDays(startDate, endDate, leaveType) {
   const rows = db.prepare(`
     SELECT date, shift FROM shift_calendar
@@ -646,6 +665,6 @@ module.exports = {
   reqStaffId, buildQuota, writeAdminLog,
   APPLY_DEADLINE_HOUR, getApplyWindow,
   OPS_AT_MOBILES, AT_TEXT, AT_OPTS, notifyLeaveOps,
-  DAILY_QUOTA, computeLeavePending,
-  DEFAULT_QUOTA, buildAttendanceLine, calcLeaveDays,
+  DAILY_QUOTA, QUOTA_ALERT, computeLeavePending,
+  DEFAULT_QUOTA, buildAttendanceLine, calcLeaveDays, normalizeLeaveEnd,
 };
