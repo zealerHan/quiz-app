@@ -174,6 +174,84 @@ export function LeaveTab({
 
   const togglePick = (key) => setPicked(p => ({ ...p, [key]: !p[key] }));
 
+  // ── 发车场组模板：按周分段 + 按天合并 + 整周补齐 7 天（RELIEF_MERGE_WEEK_V1）──
+  // 老韩 2026-12-09：原来每条记录各出一段，同一天会出现好几行「1人」，车场组没法用。
+  // 现在的口径：
+  //   · 勾中的记录按「周」分组成段（本周 / 下周各一段，只出现勾到的那几周）
+  //   · 同一天多人合并成一行、人数相加
+  //   · 整周 7 天全列：正休写「休息」，工作日没人写「0人」（车场组要知道这不是漏发）
+  //   · 每段带小计，末尾给合计 + 那句固定收尾
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const addDays2 = (ds, n) => {
+    const [y, m, d] = ds.split('-').map(Number);
+    const t = new Date(Date.UTC(y, m - 1, d + n));
+    return `${t.getUTCFullYear()}-${pad2(t.getUTCMonth() + 1)}-${pad2(t.getUTCDate())}`;
+  };
+  const mondayOfStr = (ds) => {
+    const [y, m, d] = ds.split('-').map(Number);
+    const dow = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;   // 周一=0
+    return addDays2(ds, -dow);
+  };
+  const md2 = (ds) => `${parseInt(ds.slice(5, 7))}/${parseInt(ds.slice(8))}`;
+  const WD2 = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+  const buildReliefText = (rows) => {
+    if (!rows.length) return '';
+    // weekStart → (date → {shift, count})
+    const buckets = new Map();
+    for (const r of rows) {
+      let c = r.start, guard = 0;
+      while (c <= r.end && guard++ < 60) {
+        const ws = mondayOfStr(c);
+        if (!buckets.has(ws)) buckets.set(ws, new Map());
+        const dm = buckets.get(ws);
+        if (!dm.has(c)) dm.set(c, { shift: '', count: 0 });
+        dm.get(c).count += 1;
+        c = addDays2(c, 1);
+      }
+    }
+    // 班次查表（从两个 weekBatch 的 per_day 里取，避免再发请求）
+    const shiftOf = {};
+    for (const b of [thisWeekBatch, weekBatch]) {
+      for (const d of (b?.per_day || [])) shiftOf[d.date] = d.shift || '';
+    }
+
+    const weeks = [...buckets.keys()].sort();
+    const out = [];
+    out.push(`乘务四组顶班需求（${md2(weeks[0])}-${md2(addDays2(weeks[weeks.length - 1], 6))}）`);
+
+    let totalWork = 0, totalMan = 0;
+    for (const ws of weeks) {
+      const we = addDays2(ws, 6);
+      const dm = buckets.get(ws);
+      // 本周/下周 用接口给的周判断，别用设备本地时间算（手机时区/跨零点会错）
+      const isThis = thisWeekBatch && thisWeekBatch.week_start === ws;
+      out.push('');
+      out.push(`【${isThis ? '本周' : '下周'}】${md2(ws)}-${md2(we)}`);
+
+      let work = 0, man = 0;
+      for (let i = 0; i < 7; i++) {                 // 整周补齐 7 天
+        const ds = addDays2(ws, i);
+        const [y, m, d] = ds.split('-').map(Number);
+        const wd = WD2[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+        const shift = shiftOf[ds] || '';
+        if (shift === '休息') {
+          out.push(`${wd} ${md2(ds)}  休息`);
+        } else {
+          const n = dm.has(ds) ? dm.get(ds).count : 0;
+          if (n > 0) { work++; man += n; }
+          out.push(`${wd} ${md2(ds)}  ${shift ? shift.replace('班', '') : ''}  ${n}人`);
+        }
+      }
+      out.push(`小计 ${work} 天，${man} 人次`);
+      totalWork += work; totalMan += man;
+    }
+    out.push('');
+    out.push(`合计 ${totalWork} 天，${totalMan} 人次`);
+    out.push('麻烦安排顶班人员，确认后回复我。');
+    return out.join('\n');
+  };
+
   // 本周/下周 两条 weekBatch 记录拼成一张「按条可选」的清单
   const pickRows = [
     thisWeekBatch && { week: thisWeekBatch, tag: '本周', color: '#5b9bfa' },
@@ -182,11 +260,28 @@ export function LeaveTab({
     (week.record_texts || []).map(rt => ({ ...rt, tag, color, key: 'r' + rt.id }))
   );
 
-  const pickedRows = pickRows.filter(r => picked[r.key]);
-  const pickedText = pickedRows.map(r => (pickMode === 'report' ? r.relief : r.attendance)).join('\n\n');
+  // DEDUPE_ROWS_V2：同一条跨周记录会在本周、下周各出现一次（老韩 2026-12-09 说怪）。
+  // 按记录 id 去重，保留第一次出现的那条；跨周的在行尾标「跨周」。
+  // ⚠️ 不能只在 map 里加字段而不去重 —— 上一版就漏了 filter，列表里仍出现两条。
+  const seenIds = new Set();
+  const dedupRows = pickRows.filter(r => {
+    if (seenIds.has(r.id)) return false;
+    seenIds.add(r.id);
+    return true;
+  });
+  for (const r of dedupRows) {
+    // 跨周 = 起止不在同一个周一所在周（12-11~12-17 就是典型）
+    r.crossWeek = mondayOfStr(r.start) !== mondayOfStr(r.end);
+  }
+
+  const pickedRows = dedupRows.filter(r => picked[r.key]);
+  // 发车场组走合并分段模板；报考勤员仍是一人一行（考勤员要逐条对纸质单）
+  const pickedText = pickMode === 'report'
+    ? buildReliefText(pickedRows)
+    : pickedRows.map(r => r.attendance).join('\n');
   const pickAll = () => {
     const next = {};
-    for (const r of pickRows) next[r.key] = true;
+    for (const r of dedupRows) next[r.key] = true;
     setPicked(next);
   };
   return (
@@ -281,7 +376,7 @@ export function LeaveTab({
           </div>
 
           {/* 逐条勾选 */}
-          {pickRows.length === 0 ? (
+          {dedupRows.length === 0 ? (
             <div style={{fontSize:11,color:'var(--muted)',padding:'10px 0',textAlign:'center'}}>本周、下周都没有休假记录</div>
           ) : (
             <>
@@ -294,7 +389,7 @@ export function LeaveTab({
                     background:'transparent',border:'1px solid var(--border)',color:'var(--muted)'}}>清空</button>
               </div>
               <div style={{display:'flex',flexDirection:'column',gap:2,marginBottom:9}}>
-                {pickRows.map(r=>(
+                {dedupRows.map(r=>(
                   <label key={r.key} style={{display:'flex',alignItems:'center',gap:7,padding:'5px 0',
                     borderBottom:'1px solid var(--border)',fontSize:10.5,cursor:'pointer'}}>
                     <input type="checkbox" checked={!!picked[r.key]} onChange={()=>togglePick(r.key)}
@@ -305,6 +400,7 @@ export function LeaveTab({
                     <span style={{color:'var(--text)',minWidth:40}}>{r.real_name||''}</span>
                     <span style={{color:'var(--muted)',flexShrink:0}}>{r.start.slice(5)}~{r.end.slice(5)}</span>
                     <span style={{color:'var(--muted)'}}>{r.leave_type}</span>
+                    {r.crossWeek && <span style={{fontSize:9,color:'#7ec8f0',fontWeight:700}}>跨周</span>}
                     {r.status==='submitted' && <span style={{fontSize:9,color:'#e8a726',fontWeight:700}}>待批</span>}
                   </label>
                 ))}

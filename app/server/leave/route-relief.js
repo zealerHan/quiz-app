@@ -507,6 +507,8 @@ router.get('/api/leave/week-batch', adminAuth, (req, res) => {
       return {
         id: r.id,
         real_name: name,                          // PER_RECORD_NAME_V1：勾选列表要显示姓名
+        week_start: mondayOf(r.start_date),       // RECORD_WEEK_V1：前端按周分段
+        week_end: addDaysStr(mondayOf(r.start_date), 6),
         attendance: att,
         relief: dayLines.join('\n'),
         leave_type: r.leave_type,
