@@ -118,7 +118,7 @@ function AdminScreen({ onBack }) {
     weekBatch, setWeekBatch,
     weekLoading, setWeekLoading,
     weekAnchor, setWeekAnchor,
-    thisWeekBatch,
+    thisWeekBatch, refreshKey,
     rejectModal, setRejectModal,
     rejectReason, setRejectReason,
     loadWeekBatch, loadBothWeeks, markReported, copyBatchText, loadLeavePending, reviewLeave,
@@ -828,7 +828,7 @@ function AdminScreen({ onBack }) {
           <LeaveTab
           weekBatch={weekBatch} weekLoading={weekLoading}
           weekAnchor={weekAnchor} setWeekAnchor={setWeekAnchor}
-          thisWeekBatch={thisWeekBatch} loadBothWeeks={loadBothWeeks}
+          thisWeekBatch={thisWeekBatch} loadBothWeeks={loadBothWeeks} refreshKey={refreshKey}
           leavePending={leavePending} leavePendLoading={leavePendLoading}
           loadLeavePending={loadLeavePending}
           rejectModal={rejectModal} setRejectModal={setRejectModal}

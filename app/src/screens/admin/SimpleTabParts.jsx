@@ -49,8 +49,19 @@ function WeekPanel({ batch, tone, tag, tagNote, children }) {
 }
 
 /** 一周的详细内容：汇总 + 每日人数条 + 名单 */
-function LeaveWeekDetail({ batch, emptyText }) {
+function LeaveWeekDetail({ batch, emptyText, refreshKey = 0 }) {
+  // DETAIL_TOGGLE_V1：名单只显示「12-16~12-17（年休）1.5天」，看不到这条批没批；
+  // 老韩 2026-12-09 看到蔡一凡已批准仍以为「还在待批」。默认收起，点人展开状态与对接情况。
+  const [openId, setOpenId] = useState(null);
   if (!batch) return <div style={{fontSize:11,color:'var(--muted)'}}>加载中…</div>;
+  const STATUS_TEXT = {
+    submitted: '待审批', locked: '已批准', reported: '已报车场组',
+    released: '休假中', verified: '已销假', cancel_pending: '申请撤销',
+  };
+  const STATUS_COLOR = {
+    submitted: '#e8a726', locked: '#5cc27c', reported: '#5cc27c',
+    released: '#6ba5fb', verified: 'var(--muted)', cancel_pending: '#e8723c',
+  };
   return (
     <>
       {/* 汇总行 */}
@@ -87,17 +98,46 @@ function LeaveWeekDetail({ batch, emptyText }) {
         <div style={{fontSize:11,color:'var(--muted)',padding:'8px 0',textAlign:'center'}}>{emptyText}</div>
       ) : (
         <div>
-          {batch.people.map((p,i)=>(
-            <div key={p.staff_id} style={{display:'flex',alignItems:'center',gap:8,padding:'5px 0',
-              borderBottom:i<batch.people.length-1?'1px solid var(--border)':'none',fontSize:11}}>
-              <span style={{width:14,color:'var(--muted)',fontSize:9.5}}>{i+1}</span>
-              <span style={{fontWeight:700,color:'var(--text)',minWidth:50}}>{p.real_name}</span>
-              <span style={{flex:1,color:'var(--muted)',fontSize:10}}>
-                {p.items.map(it=>`${it.start.slice(5)}~${it.end.slice(5)}${it.leave_type?'（'+it.leave_type+'）':''}`).join('、')}
-              </span>
-              <span style={{fontWeight:700,color:'var(--text)'}}>{p.total_days}天</span>
+          {batch.people.map((p,i)=>{
+            const open = openId === p.staff_id;
+            // 这一周里有没有还没批的（红色要能一眼看出来）
+            return (
+            <div key={p.staff_id+'-'+refreshKey}>
+              <div style={{display:'flex',alignItems:'center',gap:8,padding:'5px 0',
+                  borderBottom:(!open&&i<batch.people.length-1)?'1px solid var(--border)':'none',fontSize:11}}>
+                <span style={{width:14,color:'var(--muted)',fontSize:9.5}}>{i+1}</span>
+                <span style={{fontWeight:700,color:'var(--text)',minWidth:50}}>{p.real_name}</span>
+                <span style={{flex:1,color:'var(--muted)',fontSize:10}}>
+                  {p.items.map(it=>`${it.start.slice(5)}~${it.end.slice(5)}${it.leave_type?'（'+it.leave_type+'）':''}`).join('、')}
+                </span>
+                {p.items.some(it=>it.status==='submitted') && (
+                  <span style={{fontSize:9,color:'#e8a726',fontWeight:700}}>待批</span>
+                )}
+                <span style={{fontWeight:700,color:'var(--text)'}}>{p.total_days}天</span>
+                {/* DETAIL_BTN_V1：整行 onClick 在浏览器里点不动（实测），改用独立按钮 */}
+                <button onClick={()=>setOpenId(open?null:p.staff_id)}
+                  title={open?'收起':'看这条批没批'}
+                  style={{fontSize:9,lineHeight:1,padding:'2px 4px',borderRadius:4,cursor:'pointer',
+                    background:'transparent',border:'1px solid var(--border)',color:'var(--muted)'}}>
+                  {open?'▴':'▾'}
+                </button>
+              </div>
+              {open && (
+                <div style={{padding:'3px 0 6px 22px',fontSize:10,color:'var(--muted)',lineHeight:1.9}}>
+                  {p.items.map((it,k)=>(
+                    <div key={k}>
+                      {it.start.slice(5)}~{it.end.slice(5)}　{it.leave_type||'—'}　{it.days}天
+                      {it.status && (
+                        <span style={{marginLeft:6,fontWeight:700,color:STATUS_COLOR[it.status]||'var(--text)'}}>
+                          {STATUS_TEXT[it.status]||it.status}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          ))}
+          );})}
         </div>
       )}
     </>
@@ -106,6 +146,7 @@ function LeaveWeekDetail({ batch, emptyText }) {
 
 /** 休假审批：周报批清单 + 待批列表 + 驳回弹窗 */
 export function LeaveTab({
+  refreshKey = 0,
   weekBatch, weekLoading, weekAnchor, setWeekAnchor,
   thisWeekBatch, loadBothWeeks,
   leavePending, leavePendLoading, loadLeavePending,
@@ -141,7 +182,7 @@ export function LeaveTab({
             tag="本周" tagNote="排顶班看这里"
             emptyText="本周无已批准的休假"
           >
-            <LeaveWeekDetail batch={thisWeekBatch} emptyText="本周无已批准的休假" />
+            <LeaveWeekDetail batch={thisWeekBatch} emptyText="本周无已批准的休假" refreshKey={refreshKey} />
           </WeekPanel>
 
           {/* 下周（绿）— 报车场组用 */}
@@ -154,7 +195,7 @@ export function LeaveTab({
             >
               {weekBatch && (
                 <>
-                  <LeaveWeekDetail batch={weekBatch} emptyText="下周无已批准的休假" />
+                  <LeaveWeekDetail batch={weekBatch} emptyText="下周无已批准的休假" refreshKey={refreshKey} />
 
                   {/* 报批格式：发车场组 / 报考勤员（老韩 2026-11-25） */}
                   <div style={{display:'flex',gap:6,marginBottom:8}}>
@@ -220,7 +261,7 @@ export function LeaveTab({
                   {/* ── 顶班需求：直接嵌在这里，不再单开一块（老韩 2026-12-08）──
                       本周面板不放这个：本周安排上周已定，只有临时紧急才变。
                       下周才是要拿去跟车场组要人的那一周。 */}
-                  <ReliefInline hdrs={hdrs} weekStart={weekBatch.week_start} />
+                  <ReliefInline hdrs={hdrs} weekStart={weekBatch.week_start} refreshKey={refreshKey} />
 
                   {weekBatch.reported_at && (
                     <div style={{fontSize:10.5,color:'#5cc27c',marginTop:8,textAlign:'center'}}>
@@ -589,7 +630,7 @@ function copyReliefText(data, tag) {
 }
 
 /** 内嵌版顶班需求：只负责下周面板里那一块（复制文案 + 逐条打勾） */
-function ReliefInline({ hdrs, weekStart }) {
+function ReliefInline({ hdrs, weekStart, refreshKey = 0 }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -598,7 +639,9 @@ function ReliefInline({ hdrs, weekStart }) {
     apiJson(`/api/leave/week-relief?week=${weekStart}`, { headers: hdrs() })
       .then(setData).catch(() => setData(null));
   };
-  useEffect(() => { load(); }, [weekStart]);
+  // REFRESH_RELIEF_V1：原来只依赖 weekStart，主面板的「刷新」按钮压根刷不到这块，
+  // 于是批完假、新申报进来后这里一直显示旧名单（老韩 2026-12-09 报「刷新是假的」）。
+  useEffect(() => { load(); }, [weekStart, refreshKey]);
 
   const mark = async (rec) => {
     setBusy(true);
@@ -632,7 +675,8 @@ function ReliefInline({ hdrs, weekStart }) {
           <div key={r.id} style={{display:'flex',alignItems:'center',gap:7,padding:'4px 0',fontSize:10.5,flexWrap:'wrap'}}>
             <span style={{fontWeight:700,color:'var(--text)',minWidth:46}}>{r.real_name}</span>
             <span style={{color:'var(--muted)',fontSize:10}}>{r.start.slice(5)} ~ {r.end.slice(5)}</span>
-            {r.status === 'submitted' && <span style={{fontSize:9,color:'#e8a726'}}>待批</span>}
+            {r.status === 'submitted' && <span style={{fontSize:9,color:'#e8a726',fontWeight:700}}>待审批</span>}
+            {['locked','reported'].includes(r.status) && <span style={{fontSize:9,color:'#5cc27c'}}>已批</span>}
             <span style={{marginLeft:'auto'}}>
               {done ? (
                 <span style={{fontSize:10,color:'#5cc27c'}}>✓ {r.relief_done_by} {r.relief_done_at?.slice(11,16)}</span>
@@ -640,7 +684,8 @@ function ReliefInline({ hdrs, weekStart }) {
                 <button disabled={busy} onClick={() => mark(r)} style={{
                   padding:'3px 9px',borderRadius:6,fontSize:10,cursor:'pointer',fontWeight:700,
                   background:'rgba(92,194,124,0.16)',border:'1px solid rgba(92,194,124,0.5)',color:'#5cc27c'}}>
-                  ✓ 已对接
+                  {/* PENDING_LABEL_V1：原来写「✓ 已对接」，没点过也带勾，老韩误当成状态已对接（2026-12-09） */}
+                  标记已对接
                 </button>
               )}
             </span>

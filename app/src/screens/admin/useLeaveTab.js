@@ -25,6 +25,10 @@ export function useLeaveTab({ hdrs }) {
   // 本周 + 下周 同屏显示（老韩 2026-12-01 定：不要切换，两个框并排，
   // 换色区分，避免切错周看错数）。本周的紧急申请也要能立刻看到。
   const [thisWeekBatch, setThisWeekBatch] = useState(null);
+  // REFRESH_RELIEF_V1（老韩 2026-12-09）：顶班需求那块 ReliefInline 只在自己的
+  // weekStart 变化时才取数，主面板「刷新」按钮根本碰不到它 —— 批完假、新申报进来后
+  // 那块一直显示旧名单，他按了以为按钮是假的。刷新完成自增此 key，让子组件重取。
+  const [refreshKey, setRefreshKey] = useState(0);
 
   // 驳回弹窗
   const [rejectModal, setRejectModal] = useState(null);
@@ -61,7 +65,7 @@ export function useLeaveTab({ hdrs }) {
         if (nextW?.error) alert('下周加载失败：' + nextW.error); else setWeekBatch(nextW);
       })
       .catch(e => alert('加载失败：' + e))
-      .finally(() => setWeekLoading(false));
+      .finally(() => { setWeekLoading(false); setRefreshKey(k => k + 1); });
   };
 
   const markReported = async () => {
@@ -117,6 +121,7 @@ export function useLeaveTab({ hdrs }) {
     weekLoading, setWeekLoading,
     weekAnchor, setWeekAnchor,
     thisWeekBatch,
+    refreshKey,
     rejectModal, setRejectModal,
     rejectReason, setRejectReason,
     loadWeekBatch, loadBothWeeks,

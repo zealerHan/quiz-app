@@ -402,7 +402,10 @@ router.get('/api/leave/week-batch', adminAuth, (req, res) => {
         'SELECT date, shift FROM shift_calendar WHERE date >= ? AND date <= ? ORDER BY date'
       ).all(s, e);
       const segDays = segRows.length ? calcDeductFromShifts(segRows).days : (r.days || 0);
+      // status 一起带上（老韩 2026-12-09）：名单只显示「起止+天数」，看不出这条批没批，
+      // 批完还以为是「待批」。前端点人展开用它标「待审批 / 已批准 / 已报车场组」。
       o.items.push({ id: r.id, leave_type: r.leave_type, start: s, end: e, days: segDays,
+        status: r.status,                                      // ITEM_STATUS_V1
         full_start: r.start_date, full_end: r.end_date, full_days: r.days });
       o.total_days = Math.round((o.total_days + segDays) * 10) / 10;  // TRIM_DAYS_V1
     }
