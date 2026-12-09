@@ -49,7 +49,7 @@ function WeekPanel({ batch, tone, tag, tagNote, children }) {
 }
 
 /** 一周的详细内容：汇总 + 每日人数条 + 名单 */
-function LeaveWeekDetail({ batch, emptyText, refreshKey = 0 }) {
+function LeaveWeekDetail({ batch, emptyText, refreshKey = 0, picked, togglePick }) {
   // DETAIL_TOGGLE_V1：名单只显示「12-16~12-17（年休）1.5天」，看不到这条批没批；
   // 老韩 2026-12-09 看到蔡一凡已批准仍以为「还在待批」。默认收起，点人展开状态与对接情况。
   const [openId, setOpenId] = useState(null);
@@ -125,13 +125,19 @@ function LeaveWeekDetail({ batch, emptyText, refreshKey = 0 }) {
               {open && (
                 <div style={{padding:'3px 0 6px 22px',fontSize:10,color:'var(--muted)',lineHeight:1.9}}>
                   {p.items.map((it,k)=>(
-                    <div key={k}>
+                    <div key={k} style={{display:'flex',alignItems:'center',gap:5}}>
+                      {picked && (
+                        <input type="checkbox" checked={!!picked['r'+it.id]}
+                          onChange={()=>togglePick('r'+it.id)} style={{margin:0,cursor:'pointer'}}/>
+                      )}
+                      <span>
                       {it.start.slice(5)}~{it.end.slice(5)}　{it.leave_type||'—'}　{it.days}天
                       {it.status && (
                         <span style={{marginLeft:6,fontWeight:700,color:STATUS_COLOR[it.status]||'var(--text)'}}>
                           {STATUS_TEXT[it.status]||it.status}
                         </span>
                       )}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -158,8 +164,31 @@ export function LeaveTab({
   //   report     = 发车场组的汇总清单（带每日人数）
   //   attendance = 报给考勤员的逐条格式（一人一行，含班次连写、共N天实际M天）
   // 两个都要有独立的复制按钮和预览区。
-  const [bdMode, setBdMode] = useState('report');       // report | attendance
+  // PICK_COPY_PANEL_V1（老韩 2026-12-09）：改成 todo 式勾选再复制。
+  // 旧版只有一个「复制」按钮、内容写死是下周那一份 → 本周临时补报的假（盛成 12/11 续休）
+  // 根本发不出去。现在每条假各自一个勾选框，勾谁复制谁。
+  //   mode: 'report' 发车场组 / 'attendance' 报考勤员
+  const [pickMode, setPickMode] = useState('attendance');
+  const [picked, setPicked] = useState({});
   const [copiedWhich, setCopiedWhich] = useState('');   // 复制反馈
+
+  const togglePick = (key) => setPicked(p => ({ ...p, [key]: !p[key] }));
+
+  // 本周/下周 两条 weekBatch 记录拼成一张「按条可选」的清单
+  const pickRows = [
+    thisWeekBatch && { week: thisWeekBatch, tag: '本周', color: '#5b9bfa' },
+    weekBatch && { week: weekBatch, tag: '下周', color: '#5cc27c' },
+  ].filter(Boolean).flatMap(({ week, tag, color }) =>
+    (week.record_texts || []).map(rt => ({ ...rt, tag, color, key: 'r' + rt.id }))
+  );
+
+  const pickedRows = pickRows.filter(r => picked[r.key]);
+  const pickedText = pickedRows.map(r => (pickMode === 'report' ? r.relief : r.attendance)).join('\n\n');
+  const pickAll = () => {
+    const next = {};
+    for (const r of pickRows) next[r.key] = true;
+    setPicked(next);
+  };
   return (
       <div style={{padding:'0 2px'}}>
         {/* ══ 周报批清单（老韩 2026-12-01：本周+下周同屏，不切换，换色区分）══ */}
@@ -182,7 +211,8 @@ export function LeaveTab({
             tag="本周" tagNote="排顶班看这里"
             emptyText="本周无已批准的休假"
           >
-            <LeaveWeekDetail batch={thisWeekBatch} emptyText="本周无已批准的休假" refreshKey={refreshKey} />
+            <LeaveWeekDetail batch={thisWeekBatch} emptyText="本周无已批准的休假" refreshKey={refreshKey}
+              picked={picked} togglePick={togglePick} />
           </WeekPanel>
 
           {/* 下周（绿）— 报车场组用 */}
@@ -195,69 +225,13 @@ export function LeaveTab({
             >
               {weekBatch && (
                 <>
-                  <LeaveWeekDetail batch={weekBatch} emptyText="下周无已批准的休假" refreshKey={refreshKey} />
+                  <LeaveWeekDetail batch={weekBatch} emptyText="下周无已批准的休假" refreshKey={refreshKey}
+                  picked={picked} togglePick={togglePick} />
 
-                  {/* 报批格式：发车场组 / 报考勤员（老韩 2026-11-25） */}
-                  <div style={{display:'flex',gap:6,marginBottom:8}}>
-                    {[['report','发车场组'],['attendance','报考勤员']].map(([k,label])=>(
-                      <button key={k} onClick={()=>setBdMode(k)}
-                        style={{flex:1,padding:'6px 0',borderRadius:7,fontSize:11.5,cursor:'pointer',
-                          fontWeight: bdMode===k ? 700 : 400,
-                          background: bdMode===k ? 'rgba(91,155,250,0.18)' : 'transparent',
-                          border:`1px solid ${bdMode===k?'rgba(91,155,250,0.55)':'var(--border)'}`,
-                          color: bdMode===k ? '#7ec8f0' : 'var(--muted)'}}>
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                  {/* PICK_COPY_V1：按条勾选复制已接管这里（老韩 2026-12-09）——
+                      原来这块只有一个「复制」按钮、内容固定是下周那一份，
+                      本周临时补报的假（如盛成 12/11 续休的病假）根本发不出去。 */}
 
-                  {/* 预览区 */}
-                  <div style={{marginBottom:9}}>
-                    <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:5}}>
-                      <span style={{fontSize:10.5,color:'var(--muted)'}}>
-                        {bdMode==='report' ? '发给车场组班组长' : '报给考勤员（一人一行）'}
-                      </span>
-                      <button onClick={()=>{
-                          const t = bdMode==='report' ? weekBatch.text : weekBatch.attendance_text;
-                          navigator.clipboard.writeText(t||'').then(()=>{
-                            setCopiedWhich(bdMode);
-                            setTimeout(()=>setCopiedWhich(''), 1800);
-                          });
-                        }}
-                        style={{marginLeft:'auto',padding:'3px 10px',borderRadius:6,fontSize:10.5,cursor:'pointer',
-                          background:'rgba(91,155,250,0.16)',border:'1px solid rgba(91,155,250,0.45)',color:'#7ec8f0'}}>
-                        {copiedWhich===bdMode ? '✓ 已复制' : '复制'}
-                      </button>
-                    </div>
-                    <pre style={{
-                      margin:0,padding:'9px 10px',borderRadius:8,fontSize:10.5,lineHeight:1.75,
-                      background:'var(--card-deep)',border:'1px solid var(--border)',
-                      color:'var(--text)',whiteSpace:'pre-wrap',wordBreak:'break-all',
-                      maxHeight:200,overflowY:'auto',fontFamily:'inherit',
-                    }}>
-                      {bdMode==='report'
-                        ? (weekBatch.text || '（空）')
-                        : (weekBatch.attendance_text || '（空）')}
-                    </pre>
-                    {bdMode==='attendance' && (
-                      <div style={{fontSize:9.5,color:'var(--muted)',marginTop:4,lineHeight:1.6}}>
-                        共 {weekBatch.attendance_lines?.length || 0} 行
-                        {weekBatch.attendance_lines?.some(l=>l.includes('年12月')) ? '（含跨月拆段）' : ''}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 操作 */}
-                  <div style={{display:'flex',gap:7}}>
-                    {!weekBatch.reported_at && (
-                      <button onClick={markReported}
-                        style={{flex:1,padding:'8px 0',borderRadius:8,fontSize:12,fontWeight:700,cursor:'pointer',
-                          background:'rgba(92,194,124,0.18)',border:'1px solid rgba(92,194,124,0.5)',color:'#5cc27c'}}>
-                        标记已报
-                      </button>
-                    )}
-                    {/* 导出Excel 已移到板块最下面（老韩 2026-12-08）*/}
-                  </div>
                   {/* ── 顶班需求：直接嵌在这里，不再单开一块（老韩 2026-12-08）──
                       本周面板不放这个：本周安排上周已定，只有临时紧急才变。
                       下周才是要拿去跟车场组要人的那一周。 */}
@@ -281,6 +255,93 @@ export function LeaveTab({
             并推送整周逐日顶班需求到四组办事情群。
             三人各自对接的人不会重复要、也不会漏。 */}
         {/* 顶班对接已并入「下周」面板（老韩 2026-12-08）：一块里看完，不用两处各对一遍 */}
+
+        {/* ══ 按条勾选复制（PICK_COPY_PANEL_V1 老韩 2026-12-09）══
+            全板块唯一的复制入口。勾哪几条就复制哪几条，本周临时补报的假也能单独发。 */}
+        <div style={{background:'var(--card)',border:'1px solid var(--border)',borderRadius:11,
+          padding:'11px 13px',marginTop:12,marginBottom:12}}>
+          <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:9,flexWrap:'wrap'}}>
+            <span style={{fontSize:12.5,fontWeight:700,color:'var(--text)'}}>勾选复制</span>
+            <span style={{fontSize:10,color:'var(--muted)'}}>勾中几条就复制几条</span>
+            <span style={{marginLeft:'auto',fontSize:10,color:'var(--muted)'}}>已选 {pickedRows.length} 条</span>
+          </div>
+
+          {/* 两种用途 */}
+          <div style={{display:'flex',gap:6,marginBottom:9}}>
+            {[['attendance','报考勤员'],['report','发车场组']].map(([k,label])=>(
+              <button key={k} onClick={()=>setPickMode(k)}
+                style={{flex:1,padding:'6px 0',borderRadius:7,fontSize:11.5,cursor:'pointer',
+                  fontWeight: pickMode===k ? 700 : 400,
+                  background: pickMode===k ? 'rgba(91,155,250,0.18)' : 'transparent',
+                  border:`1px solid ${pickMode===k?'rgba(91,155,250,0.55)':'var(--border)'}`,
+                  color: pickMode===k ? '#7ec8f0' : 'var(--muted)'}}>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* 逐条勾选 */}
+          {pickRows.length === 0 ? (
+            <div style={{fontSize:11,color:'var(--muted)',padding:'10px 0',textAlign:'center'}}>本周、下周都没有休假记录</div>
+          ) : (
+            <>
+              <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:6}}>
+                <button onClick={pickAll}
+                  style={{fontSize:10,padding:'2px 8px',borderRadius:5,cursor:'pointer',
+                    background:'transparent',border:'1px solid var(--border)',color:'var(--muted)'}}>全选</button>
+                <button onClick={()=>setPicked({})}
+                  style={{fontSize:10,padding:'2px 8px',borderRadius:5,cursor:'pointer',
+                    background:'transparent',border:'1px solid var(--border)',color:'var(--muted)'}}>清空</button>
+              </div>
+              <div style={{display:'flex',flexDirection:'column',gap:2,marginBottom:9}}>
+                {pickRows.map(r=>(
+                  <label key={r.key} style={{display:'flex',alignItems:'center',gap:7,padding:'5px 0',
+                    borderBottom:'1px solid var(--border)',fontSize:10.5,cursor:'pointer'}}>
+                    <input type="checkbox" checked={!!picked[r.key]} onChange={()=>togglePick(r.key)}
+                      style={{margin:0,cursor:'pointer',flexShrink:0}}/>
+                    <span style={{fontSize:9,padding:'0 4px',borderRadius:4,fontWeight:700,
+                      background:r.tag==='本周'?'rgba(91,155,250,0.18)':'rgba(92,194,124,0.18)',
+                      color:r.tag==='本周'?'#7ec8f0':'#5cc27c',flexShrink:0}}>{r.tag}</span>
+                    <span style={{color:'var(--text)',minWidth:40}}>{r.real_name||''}</span>
+                    <span style={{color:'var(--muted)',flexShrink:0}}>{r.start.slice(5)}~{r.end.slice(5)}</span>
+                    <span style={{color:'var(--muted)'}}>{r.leave_type}</span>
+                    {r.status==='submitted' && <span style={{fontSize:9,color:'#e8a726',fontWeight:700}}>待批</span>}
+                  </label>
+                ))}
+              </div>
+
+              {/* 预览 */}
+              <pre style={{
+                margin:0,padding:'9px 10px',borderRadius:8,fontSize:10.5,lineHeight:1.7,
+                background:'var(--card-deep)',border:'1px solid var(--border)',
+                color:'var(--text)',whiteSpace:'pre-wrap',wordBreak:'break-all',
+                maxHeight:180,overflowY:'auto',fontFamily:'inherit',
+              }}>{pickedText || '（还没勾选任何一条）'}</pre>
+
+              <div style={{display:'flex',gap:7,marginTop:9}}>
+                <button disabled={!pickedRows.length}
+                  onClick={()=>{
+                    navigator.clipboard.writeText(pickedText).then(()=>{
+                      setCopiedWhich('pick'); setTimeout(()=>setCopiedWhich(''), 1800);
+                    });
+                  }}
+                  style={{flex:1,padding:'8px 0',borderRadius:8,fontSize:12,fontWeight:700,
+                    cursor: pickedRows.length ? 'pointer' : 'not-allowed',
+                    opacity: pickedRows.length ? 1 : 0.45,
+                    background:'rgba(91,155,250,0.18)',border:'1px solid rgba(91,155,250,0.5)',color:'#7ec8f0'}}>
+                  {copiedWhich==='pick' ? '✓ 已复制' : `复制已选 ${pickedRows.length} 条`}
+                </button>
+                {weekBatch && !weekBatch.reported_at && (
+                  <button onClick={markReported}
+                    style={{flex:1,padding:'8px 0',borderRadius:8,fontSize:12,fontWeight:700,cursor:'pointer',
+                      background:'rgba(92,194,124,0.18)',border:'1px solid rgba(92,194,124,0.5)',color:'#5cc27c'}}>
+                    标记已报
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
 
         {/* ══ 申报截止通知（老韩 2026-11-25）══
             周三 16:50 cron 自动发预览到办事群，

@@ -477,6 +477,45 @@ router.get('/api/leave/week-batch', adminAuth, (req, res) => {
       ? attendanceLines.join('\n')
       : '本组本周无休假安排。';
 
+    // ── 按条的文本（老韩 2026-12-09）────────────────────────────────
+    // 为什么：下午临时补的一天病假进的是「本周」框，而复制入口原来只有下周那一份，
+    // 这条假就发不出去。现在每条记录各自带两份文本，前端按条勾选、勾谁复制谁。
+    //   attendance：这条记录的考勤行（原样，可能跨月拆成两行）
+    //   relief    ：车场组视角的这条记录 —— 只写「哪天·几班·几人」，按规矩不写姓名
+    const perRecordText = (r) => {
+      const name = r.real_name || r.name || r.staff_id;
+      const att = buildAttendanceLine(r.staff_id, name, r.leave_type, r.start_date, r.end_date, r.days);
+
+      // 车场组那条：只数这条记录落在工作日上的天数（正休不用顶班）
+      // 多天就逐日列，单天只列一行
+      const WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+      const dayLines = [];
+      let cursor = r.start_date;
+      let guard = 0;
+      while (cursor <= r.end_date && guard++ < 60) {
+        const cal = db.prepare('SELECT shift FROM shift_calendar WHERE date=?').get(cursor);
+        const shift = cal ? cal.shift : '';
+        const d = new Date(cursor + 'T00:00:00');
+        const mmdd = `${parseInt(cursor.slice(5, 7))}/${parseInt(cursor.slice(8))}`;
+        if (shift === '休息') {
+          dayLines.push(`${WD[d.getDay()]} ${mmdd}  休息`);
+        } else {
+          dayLines.push(`${WD[d.getDay()]} ${mmdd}  ${(shift || '').replace('班', '')}  1人`);
+        }
+        cursor = addDaysStr(cursor, 1);
+      }
+      return {
+        id: r.id,
+        real_name: name,                          // PER_RECORD_NAME_V1：勾选列表要显示姓名
+        attendance: att,
+        relief: dayLines.join('\n'),
+        leave_type: r.leave_type,
+        start: r.start_date,
+        end: r.end_date,
+        status: r.status,
+      };
+    };
+
     res.json({
       week_key: weekKey,
       week_start: weekStart,
@@ -489,6 +528,7 @@ router.get('/api/leave/week-batch', adminAuth, (req, res) => {
       text,
       attendance_text: attendanceText,     // 报给考勤员用
       attendance_lines: attendanceLines,
+      record_texts: rows.map(perRecordText),   // PER_RECORD_TEXT_V1：按条勾选复制用
       reported_at: batch ? batch.reported_at : null,
     });
   } catch (e) { serverError(res, e, 'leave'); }
