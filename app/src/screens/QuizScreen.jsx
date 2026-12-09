@@ -58,6 +58,33 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
   // ── 三问合一题的分段作答：①②③ 分别录音，提交时拼成整段 ──
   const [segIdx,setSegIdx]=useState(0);
   const [segTexts,setSegTexts]=useState([]);
+  const segTextsRef=useRef([]);   // 同步副本：切问/二次识别回调里要读到最新值，不能依赖 state 的异步更新
+  segTextsRef.current = segTexts;
+  const segEditIdxRef=useRef(-1); // 正在手工编辑（识别失败手动输入）的那一问；有值时二次识别不得覆盖它
+  const replayInFlightRef=useRef(false); // 二次识别是否有一路在途（防同一次录音并发重发）
+  const replayDoneRef=useRef(null);      // 已成功识别过的那段音频签名（防重复重发）
+  // 🔴 分段答案落盘（2026-12-09）：张勋事件暴露的真实风险是「说完了但没存下来就得重说」。
+  // 每一问的识别/手输结果立刻写 localStorage，刷新、息屏自动刷新、微信杀掉页面都不丢。
+  // 只在正式答题模式（mode==='normal'）写，练习不留痕。
+  const segDraftKey = (qid) => (mode==='normal' && qid) ? `quiz_draft_${user.staffId}_${qid}` : null;
+  const saveSegDraft = (qid, texts) => {
+    const k = segDraftKey(qid); if(!k) return;
+    try { localStorage.setItem(k, JSON.stringify({ texts, at: Date.now() })); } catch(_){}
+  };
+  const loadSegDraft = (qid) => {
+    const k = segDraftKey(qid); if(!k) return null;
+    try {
+      const raw = localStorage.getItem(k); if(!raw) return null;
+      const d = JSON.parse(raw);
+      // 超过 24 小时的草稿不要（可能是上一套班、甚至上周的残留）
+      if(!d || Date.now() - (d.at||0) > 24*3600*1000){ localStorage.removeItem(k); return null; }
+      return Array.isArray(d.texts) ? d.texts : null;
+    } catch(_){ return null; }
+  };
+  const clearSegDraft = (qid) => {
+    const k = segDraftKey(qid); if(!k) return;
+    try { localStorage.removeItem(k); } catch(_){}
+  };
 
   // 传答案：keepalive + 失败重试（防"最后一题答案半路丢失"→ 半截记录）
   const postAnswer = async (payload, tries=2) => {
@@ -65,6 +92,11 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
       try {
         const r = await api(`/api/session/${sessionId}/answer`,{method:"POST",keepalive:true,body:JSON.stringify(payload)});
         if (r?.ok) return true;
+        // 服务端拦下「空答案」（2026-12-09）：这不是网络问题，重试无意义，直接把话挑明
+        if (r?.status === 400) {
+          const d = await r.json().catch(()=>null);
+          if (d?.emptyAnswer) { setRecogError(d.error || '这一题没有识别到作答内容，请重新录一遍或手动输入'); return false; }
+        }
       } catch {}
       if (i<tries-1) await new Promise(s=>setTimeout(s,500));
     }
@@ -204,7 +236,15 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
   // 提交按钮可用性：分段作答时不前置要求"已有转写"（缺哪一问会给出明确提示）
   const submitReady = !isRec && !isRecognizing && phase!=="processing" && phase!=="intro" && (segAsks ? true : transcriptItems.length>0);
   segIdxRef.current = segIdx;
-  useEffect(()=>{ setSegIdx(0); setSegTexts([]); segIdxRef.current=0; }, [qi]); // 换题重置分段进度
+  useEffect(()=>{
+    setSegIdx(0); setSegTexts([]); segIdxRef.current=0; segTextsRef.current=[]; segEditIdxRef.current=-1;
+    // 换题时若上一题有草稿（刷新/中断后回来），先取出来，避免白说一遍
+    const draft = q?.id ? loadSegDraft(q.id) : null;
+    if(draft && draft.some(x=>String(x||'').trim())){
+      const arr = draft.map(x=>String(x||''));
+      setSegTexts(arr); segTextsRef.current = arr;
+    }
+  }, [qi]); // 换题重置分段进度
 
   useEffect(() => {
     if (phase !== "intro" || !q) return;
@@ -226,6 +266,16 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
   const retryWithLocalAudio = async () => {
     const chunks = pcmChunksRef.current;
     if(!chunks || chunks.length < 3) return null;
+    // 🔴 防雪崩（2026-12-09：早上一共 20+ 次二次识别，半数以上 BadRequestError: request aborted）：
+    // ws.onerror、ws.onmessage(error)、8 秒超时三条路径都会调到这里，
+    // 而 ws.error 之后往往紧跟 close、再跟超时 —— 同一次录音被重发 3 次。
+    // 同一个音频只发一次，且同一时刻只允许一路在途。
+    const sig = `${chunks.length}:${(chunks[0]&&chunks[0].byteLength)||0}`;
+    if (replayInFlightRef.current || replayDoneRef.current === sig) return null;
+    replayInFlightRef.current = true;
+    // 🔴 记住这次二次识别是「哪一问」发起的：重放要等 2~6 秒，期间用户很可能已经点去别的问了。
+    // 结果回来时若直接 setTranscript，就会覆盖当前问的内容（2026-12-09 张勋的 bug）。
+    const originIdx = segAsksRef.current?.length >= 2 ? segIdxRef.current : -1;
     try{
       setRecogError('语音识别中断，正在用本地录音重新识别，请稍候…');
       const blob = new Blob(chunks, {type:'application/octet-stream'});
@@ -233,17 +283,42 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
       const d = await r.json().catch(()=>null);
       const text = String(d?.text || '').trim();
       if(text){
+        replayDoneRef.current = sig;
+        const stillHere = originIdx < 0 || originIdx === segIdxRef.current;
+        // 用户已经在手工输入这一问 → 以他的输入为准，不要把识别结果盖上去
+        if(originIdx >= 0 && segEditIdxRef.current === originIdx){
+          return text;
+        }
+        if(originIdx >= 0 && !stillHere){
+          // 迟到：写回发起识别的那一问，不碰当前问
+          const next = [...segTextsRef.current]; next[originIdx] = text;
+          setSegTexts(next); segTextsRef.current = next;
+          saveSegDraft(q?.id, next);
+          setRecogError(`第 ${originIdx+1} 问的二次识别已完成，已自动填入。`);
+          return text;
+        }
         setTranscript(text);
         setTranscriptItems(splitToItems(text));
         window._streamingTranscript = text;
         setRecogError(null);
+        if(originIdx >= 0){ const next = [...segTextsRef.current]; next[originIdx] = text; setSegTexts(next); segTextsRef.current = next; saveSegDraft(q?.id, next); }
         return text;
+      }
+      if(originIdx >= 0 && originIdx !== segIdxRef.current){
+        setRecogError(`第 ${originIdx+1} 问的二次识别也没能听清，可以回去重录或手动输入。`);
+        return null;
       }
       setRecogError('二次识别也没能听清。请重新录音，或在下方文本框直接输入答案。');
       return null;
     }catch(e){
+      if(originIdx >= 0 && originIdx !== segIdxRef.current){
+        setRecogError(`第 ${originIdx+1} 问的二次识别失败（网络异常），可以回去重录或手动输入。`);
+        return null;
+      }
       setRecogError('二次识别失败（网络异常）。请重新录音，或在下方文本框直接输入答案。');
       return null;
+    } finally {
+      replayInFlightRef.current = false;
     }
   };
 
@@ -264,6 +339,7 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
       setIsRec(true);
       isRecRef.current=true;
       pcmChunksRef.current = [];   // 本次录音的本地 PCM 缓存，从零开始
+      replayDoneRef.current = null; // 新的一段录音 = 新的待识别内容，清掉「已识别过」标记
       // 防息屏①：Wake Lock 屏幕常亮（安卓 Chrome / 钉钉 webview 靠这个）
       try{
         if(navigator.wakeLock?.request && !wakeLockRef.current){
@@ -327,7 +403,8 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
             // 分段作答：三问是分别录的 —— 本段说完先存下、自动切到下一问，全部说完再由乘务员核对提交
             if(msg.text && segAsksRef.current?.length >= 2){
               const cur = segIdxRef.current, total = segAsksRef.current.length;
-              setSegTexts(prev=>{ const a=[...prev]; a[cur]=msg.text; return a; });
+              setSegTexts(prev=>{ const a=[...prev]; a[cur]=msg.text; segTextsRef.current=a; saveSegDraft(questions[qi]?.id, a); return a; });
+              segEditIdxRef.current = -1;
               if(cur < total-1){
                 pendingSubmitRef.current = false;
                 setTimeout(()=>{ setSegIdx(cur+1); setTranscript(''); setTranscriptItems([]); window._streamingTranscript=null; }, 250);
@@ -478,6 +555,7 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
     const answerPayload={staffId:user.staffId,staffName:user.name,questionId:q.id,questionText:q.text,category:q.category,answerText:finalTranscript||transcript,score:result.score,level:result.level,summary:result.summary,correctPoints:result.correct_points,missingPoints:result.missing_points,suggestion:result.suggestion,scoreMethod:result.score_method,durationSeconds};
     answerStoreRef.current[q.id]=answerPayload; // 暂存，交卷校验缺题时补传
     await postAnswer(answerPayload, 3);
+    clearSegDraft(q.id);   // 本题已提交成功，草稿使命结束（失败时不删，宁可留一份多余的）
     const nr = [...results,{...result,questionText:q.text,category:q.category,qNum:qi+1}];
     setResults(nr);
     // 最后一题答完后立即在后台 finish，keepalive 确保关闭 APP 后请求仍能发出
@@ -663,7 +741,28 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
                   const cur=i===segIdx;
                   return (
                     <div key={i}
-                      onClick={()=>{ if(!isRec && !isRecognizing && i!==segIdx){ setSegIdx(i); segIdxRef.current=i; setTranscript(segTexts[i]||""); setTranscriptItems(splitToItems(segTexts[i]||"")); window._streamingTranscript=segTexts[i]||null; setRecogError(null); } }}
+                      onClick={()=>{
+                        if(isRec || isRecognizing || i===segIdx) return;
+                        // 🔴 切问前必须先把「当前这一问正在编辑的文本」存回它自己的格子。
+                        // 2026-12-09 张勋实测 bug：①识别失败→手动输入→点①去重录→②的结果被冲空。
+                        // 原因是切问只把 transcript 换成目标问的内容，当前问的输入从未落格。
+                        const from = segIdxRef.current;
+                        const cur = transcript || window._streamingTranscript || '';
+                        const nextTexts = [...segTextsRef.current];
+                        if(cur.trim()) nextTexts[from] = cur;
+                        else nextTexts[from] = '';
+                        // 正在手工输入时切走，要把手输内容一并落盘（否则刷新就替他清空了）
+                        if(segEditIdxRef.current === from) segEditIdxRef.current = -1;
+                        setSegTexts(nextTexts);
+                        segTextsRef.current = nextTexts;
+                        saveSegDraft(q?.id, nextTexts);
+                        segEditIdxRef.current = -1;
+                        setSegIdx(i); segIdxRef.current=i;
+                        setTranscript(nextTexts[i]||"");
+                        setTranscriptItems(splitToItems(nextTexts[i]||""));
+                        window._streamingTranscript=nextTexts[i]||null;
+                        setRecogError(null);
+                      }}
                       style={{display:"flex",gap:8,alignItems:"flex-start",padding:"7px 10px",borderRadius:9,
                         background:cur?"var(--p-red-50-a12)":"var(--p-white-100-a03)",
                         border:`1px solid ${cur?"var(--p-red-50-a45)":"var(--p-white-100-a08)"}`,
@@ -708,6 +807,15 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
                       const val=e.target.value;
                       setTranscript(val);
                       setTranscriptItems(val.trim()?splitToItems(val):[]);
+                      // 分段作答：手动输入立刻落进当前问的格子，并标记「用户正在手输」——
+                      // 之后若有一路二次识别迟到返回，不许覆盖他的输入（2026-12-09 张勋）
+                      if(segAsksRef.current?.length >= 2){
+                        const k = segIdxRef.current;
+                        const a = [...segTextsRef.current]; a[k] = val;
+                        setSegTexts(a); segTextsRef.current = a;
+                        saveSegDraft(q?.id, a);
+                        segEditIdxRef.current = k;
+                      }
                       if(val.trim()) setRecogError(null);
                     }}
                   />
@@ -795,9 +903,10 @@ function QuizScreen({ user, onDone, onBack, mode='normal', practiceBankId=null }
                     if(isRec) stopRec();
                     setTranscript(""); setTranscriptItems([]); setEditingIdx(-1);
                     window._streamingTranscript=null; scoreCacheRef.current=null;
+                    segEditIdxRef.current = -1;
                     // 分段作答：重录只清当前这一问，已说完的其他问保留
                     if(segAsksRef.current?.length>=2){
-                      setSegTexts(prev=>{ const a=[...prev]; a[segIdxRef.current]=''; return a; });
+                      setSegTexts(prev=>{ const a=[...prev]; a[segIdxRef.current]=''; segTextsRef.current=a; return a; });
                     }
                   }}
                   disabled={(!transcript&&transcriptItems.length===0)||isRecognizing||phase==="intro"||phase==="processing"}

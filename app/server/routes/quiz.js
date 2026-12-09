@@ -579,9 +579,26 @@ router.post('/api/session/:id/answer', (req, res) => {
   // 学生看到「服务器错误」以为没交上。session 不存在就该是 404，题意很清楚。
   const sessId = parseInt(req.params.id, 10);
   if (!Number.isFinite(sessId)) return res.status(400).json({ error: '答题会话编号不合法' });
-  const sessRow = db.prepare('SELECT id FROM sessions WHERE id=?').get(sessId);
+  const sessRow = db.prepare('SELECT id, is_practice FROM sessions WHERE id=?').get(sessId);
   if (!sessRow) return res.status(404).json({ error: '答题会话不存在，请重新进入答题' });
   if (!Number.isFinite(parseInt(questionId, 10))) return res.status(400).json({ error: '题目编号不合法' });
+
+  // ─── 🔴 空答案拦截（2026-12-09 刘毅事故）──────────────────────────────────
+  // 当天库里出现一条 completed=1、q_count=1、total_score=0 的记录：只写入一道 q15、
+  // answer_text 空、summary「未检测到有效作答」，人却正常交卷了。事后无法还原他到底
+  // 是没录上、还是点到了别的题 —— 因为「空答案」和「真答案」在库里长得一样。
+  //
+  // 从今以后：没内容的答案不落库，直接回 400，前端会提示补答。
+  // 宁可让乘务员多听一句提示，也不要产生一条看不出问题的脏数据。
+  // 例外：前端明确标注 scoreMethod='skip' 的（用户主动跳过该题，见「返回」逻辑），保留原样。
+  if (String(req.body?.scoreMethod || '') !== 'skip'
+      && (!answerText || String(answerText).trim().length < 3)
+      && !sessRow.is_practice) {
+    return res.status(400).json({
+      error: '这一题没有识别到作答内容，请重新录一遍或手动输入',
+      emptyAnswer: true,
+    });
+  }
 
   // 从服务端缓存取评分，不信任客户端上传的 score 等字段
   const cacheKey = `${questionId}:${(answerText || '').slice(0, 200)}`;
@@ -655,6 +672,22 @@ router.post('/api/session/:id/finish', (req, res) => {
   // 从已存储的 answers 重新计算总分，不信任客户端上传的 totalScore
   const scoreRow = db.prepare('SELECT ROUND(AVG(score), 1) as avg FROM answers WHERE session_id=?').get(req.params.id);
   const totalScore = scoreRow?.avg ?? 0;
+
+  // ─── 🔴 交卷题数兜底（2026-12-09 刘毅事故）──────────────────────────────
+  // 上面的 expectedIds 校验只在「客户端传了清单」时才生效，客户端不传就完全不校验。
+  // 当天刘毅那条 session 就这样以 1 道题完成交卷（q_count=1、总分 0），事后成为看不见的排名黑洞。
+  // 正式答题至少要答满 MIN_ANSWERS 道；不足就 409 让前端补答，实在补不齐也得留痕。
+  // （练习 / 复查走各自的早期 return，不受影响）
+  const MIN_ANSWERS = 1;
+  // 例外：用户主动点「记零分返回」时 expectedIds 为空、只写了 1 条 skip 占位 —— 这是合法路径，不能拦。
+  let skipFinish = false;
+  try { skipFinish = db.prepare("SELECT COUNT(*) c FROM answers WHERE session_id=? AND score_method='skip'").get(req.params.id)?.c > 0; } catch(_){}
+  if (!sess?.is_practice && !sess?.is_remediation && !expectedIds.length && !skipFinish) {
+    if (cnt.c < MIN_ANSWERS) {
+      console.warn(`[finish] session ${req.params.id} 无有效答案即交卷，已拒绝（staff=${sess?.staff_id}）`);
+      return res.status(409).json({ error: '还没有任何有效作答，请先完成至少一道题', needsRetry: true, savedCount: cnt.c });
+    }
+  }
 
   if (sess?.is_practice) {
     // 练习模式：不计入常规积分，每完成1次给1分奖励（每月最多3次）
