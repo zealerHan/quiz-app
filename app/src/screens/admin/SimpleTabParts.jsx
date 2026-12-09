@@ -260,19 +260,46 @@ export function LeaveTab({
     (week.record_texts || []).map(rt => ({ ...rt, tag, color, key: 'r' + rt.id }))
   );
 
-  // DEDUPE_ROWS_V2：同一条跨周记录会在本周、下周各出现一次（老韩 2026-12-09 说怪）。
-  // 按记录 id 去重，保留第一次出现的那条；跨周的在行尾标「跨周」。
-  // ⚠️ 不能只在 map 里加字段而不去重 —— 上一版就漏了 filter，列表里仍出现两条。
-  const seenIds = new Set();
-  const dedupRows = pickRows.filter(r => {
-    if (seenIds.has(r.id)) return false;
-    seenIds.add(r.id);
+  // CROSS_WEEK_SPLIT_V1（老韩 2026-12-09 定）：跨周的假按「周」拆成两条，各带跨周标识。
+  // 为什么不能去重成一条：吴卓群 12-11~12-17 横跨两周，只勾本周那段时，
+  // 下周 12-14~12-17 的顶班需求就没人报了 —— 车场组那周少一个人。
+  // 拆条之后：本周段（12-11~12-13）、下周段（12-14~12-17）各自独立可勾，
+  // 各自标「跨周」，勾一段不影响另一段，也不会漏。
+  const _splitRaw = [];
+  for (const r of pickRows) {
+    const ws = mondayOfStr(r.start), we = mondayOfStr(r.end);
+    if (ws === we) {
+      _splitRaw.push({ ...r, crossWeek: false });
+      continue;
+    }
+    // 跨周：按周切片，每片一条
+    let c = r.start, guard = 0;
+    while (c <= r.end && guard++ < 60) {
+      const wStart = mondayOfStr(c);
+      let wEnd = addDays2(wStart, 6);
+      if (wEnd > r.end) wEnd = r.end;
+      // SPLIT_TAG_V1：tag 要按切片所属周算，不能沿用源记录那条的 tag
+      // （吴卓群下一周那段原来误标成「本周」，因为源记录来自本周 weekBatch）
+      const isThis = thisWeekBatch && thisWeekBatch.week_start === wStart;
+      _splitRaw.push({
+        ...r,
+        start: c,
+        end: wEnd,
+        key: 'r' + r.id + '_' + wStart,
+        crossWeek: true,
+        tag: isThis ? '本周' : '下周',
+      });
+      c = addDays2(wEnd, 1);
+    }
+  }
+  // SPLIT_DEDUPE_KEY_V1：同一条「记录×周」会在本周、下周两个 weekBatch 里各出现一次，
+  // 拆条后按 key（记录id + 周一日期）去重，保证每个「记录×周」只勾一次。
+  const seenKeys = new Set();
+  const dedupRows = _splitRaw.filter(x => {
+    if (seenKeys.has(x.key)) return false;
+    seenKeys.add(x.key);
     return true;
   });
-  for (const r of dedupRows) {
-    // 跨周 = 起止不在同一个周一所在周（12-11~12-17 就是典型）
-    r.crossWeek = mondayOfStr(r.start) !== mondayOfStr(r.end);
-  }
 
   const pickedRows = dedupRows.filter(r => picked[r.key]);
   // 发车场组走合并分段模板；报考勤员仍是一人一行（考勤员要逐条对纸质单）
