@@ -1365,6 +1365,38 @@ router.get('/api/admin/pinned-questions', adminAuth, (req, res) => {
       const bks = db.prepare(`SELECT id, name FROM question_banks WHERE id IN (${placeholders})`).all(...pinned.bank_ids);
       pinned.bank_names = bks.map(b => b.name);
     }
+    // ── 本轮选中的题目预览（2026-12-19：发布页要能看到「到底会考什么」）──
+    // 复现 /api/questions 的同一套选池规则，给出「本轮题池」+「每人实际会抽到几题」，
+    // 避免再出现「2个各1题的题库 + 文案写随机3题 → 实际只出2题」这种错觉。
+    try {
+      const wantCount = pinned.count || 3;
+      const pool = [];
+      let pickRule = '';
+      if (pinned.ids?.length > 0) {
+        const ph = pinned.ids.map(() => '?').join(',');
+        const qs = db.prepare(`SELECT id, bank_id, text, category FROM questions WHERE id IN (${ph}) AND active=1`).all(...pinned.ids);
+        pool.push(...pinned.ids.map(id => qs.find(q => q.id === id)).filter(Boolean));
+        pickRule = pool.length > wantCount ? `从 ${pool.length} 题题池中每人随机抽 ${wantCount} 题` : `所有人答相同 ${pool.length} 题`;
+      } else if (pinned.mode === 'emergency') {
+        pool.push(...db.prepare('SELECT id, bank_id, text, category FROM questions WHERE bank_id=1 AND active=1 ORDER BY id').all());
+        pickRule = `从应急故障处置方案 ${pool.length} 题中每人随机抽 ${wantCount} 题`;
+      } else if (pinned.bank_ids?.length > 0) {
+        const ph = pinned.bank_ids.map(() => '?').join(',');
+        pool.push(...db.prepare(`SELECT id, bank_id, text, category FROM questions WHERE bank_id IN (${ph}) AND active=1 ORDER BY bank_id, id`).all(...pinned.bank_ids));
+        pickRule = `多题库均衡随机，每人抽 ${wantCount} 题`;
+      } else if (pinned.bank_id) {
+        pool.push(...db.prepare('SELECT id, bank_id, text, category FROM questions WHERE bank_id=? AND active=1 ORDER BY id').all(pinned.bank_id));
+        pickRule = `从该题库 ${pool.length} 题中每人随机抽 ${wantCount} 题`;
+      }
+      pinned.preview = {
+        want_count: wantCount,
+        pool_count: pool.length,
+        actual_count: Math.min(wantCount, pool.length),
+        shortfall: Math.max(0, wantCount - pool.length),
+        pick_rule: pickRule,
+        pool: pool.map(q => ({ id: q.id, bank_id: q.bank_id, category: q.category, text: q.text })),
+      };
+    } catch (e) { /* 预览失败不影响主接口 */ }
     res.json(pinned);
   } catch { res.json({ ids: [], scope: 'none', bank_fallback_id: null, questions: [] }); }
 });

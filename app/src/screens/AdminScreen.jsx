@@ -932,6 +932,30 @@ function AdminScreen({ onBack }) {
                         </div>
                       );
                     })()}
+                    {/* 本轮实际题池预览（2026-12-19）：一目了然「到底会考几题、考什么」，
+                        避免「选了2个各1题的题库、文案写随机3题、实际只出2题」这类错觉 */}
+                    {qPinned.preview && (()=>{
+                      const pv = qPinned.preview;
+                      const catLabel = q => q.category || '未分类';
+                      return (
+                        <div style={{marginTop:8,paddingTop:8,borderTop:'1px solid var(--p-blue-60-a15)'}}>
+                          <div style={{fontSize:11,color:'var(--p-blue-68-a70)',fontWeight:600,marginBottom:4}}>
+                            🔍 本轮实际出题：{pv.actual_count} 题{pv.want_count!==pv.actual_count?`（设定 ${pv.want_count} 题，题池不足）`:''}
+                          </div>
+                          {pv.shortfall > 0 && (
+                            <div style={{fontSize:11,color:'var(--amber)',marginBottom:4}}>
+                              ⚠️ 题池只有 {pv.pool_count} 题，每人实际只能抽到 {pv.actual_count} 题（少 {pv.shortfall} 题）
+                            </div>
+                          )}
+                          {pv.pick_rule && <div style={{fontSize:11,color:'var(--muted)',marginBottom:4}}>{pv.pick_rule}</div>}
+                          {(pv.pool||[]).map((q,i)=>(
+                            <div key={q.id} style={{fontSize:11,color:'var(--text)',lineHeight:1.5,marginBottom:2}}>
+                              {i+1}. <span style={{color:'var(--p-blue-68-a60)'}}>[{catLabel(q)}]</span> {q.text}
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -1196,6 +1220,32 @@ function AdminScreen({ onBack }) {
                           : <>将设置 <span style={{color:'var(--p-blue-68)',fontWeight:600}}>{pinCount}题 · {BANK_TYPE_MAP[quizCat]?.icon} {quizBankId?banks.find(b=>String(b.id)===quizBankId)?.name:quizCat==='emergency'?'应急/风险':BANK_TYPE_MAP[quizCat]?.label+'全类'} · {pinScope==='today'?'今天生效':'本套班生效'}</span></>
                         }
                       </div>
+                      {/* 实际出题校验（2026-12-19）：选中的题池 < 出题数时明确警告，
+                          别等发完通知才发现「随机3题」只出得了2题 */}
+                      {(()=>{
+                        if (pinMode==='manual') {
+                          const actual = Math.min(pinCount, qSelected.length);
+                          const short = pinCount > qSelected.length;
+                          return (
+                            <div style={{fontSize:12,color:short?'var(--amber)':'var(--muted)',marginBottom:8,lineHeight:1.6}}>
+                              本轮实际出题：{actual} 题
+                              {short?`（已选 ${qSelected.length} 题，每人随机抽 ${actual} 题）`:''}
+                            </div>
+                          );
+                        }
+                        const selBankIds = multiBankIds.length>0 ? multiBankIds
+                          : quizBankId ? [parseInt(quizBankId)]
+                          : quizCat==='emergency' ? [1]
+                          :  quizBanksInCat.map(b=>b.id);
+                        const poolCount = banks.filter(b=>selBankIds.includes(b.id)).reduce((s,b)=>s+(b.q_count||0),0);
+                        const actual = Math.min(pinCount, poolCount);
+                        const short = pinCount > poolCount;
+                        return (
+                          <div style={{fontSize:12,color:short?'var(--amber)':'var(--muted)',marginBottom:8,lineHeight:1.6}}>
+                            本轮实际出题：{actual} 题{short?`（所选题库共 ${poolCount} 题，不够 ${pinCount} 题）`:''}
+                          </div>
+                        );
+                      })()}
                       <div style={{fontSize:12,color:'var(--amber)',marginBottom:16}}>⚠️ 同时将在钉钉群内发出答题提醒通知</div>
                       <div style={{display:'flex',gap:8}}>
                         <button onClick={()=>setPinSaveModal(false)} style={{flex:1,padding:'10px',borderRadius:7,border:'1px solid var(--border)',background:'transparent',color:'var(--muted)',fontFamily:'inherit',fontSize:13,cursor:'pointer'}}>取消</button>
